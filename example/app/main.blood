@@ -1,0 +1,44 @@
+/// Finds the big open deals and records a new contact on each one.
+namespace app
+
+/// The deals that close with more than `amount`, best first.
+pub fn big_wins(amount: f64) -> Vec<str> needs { hubspot.Api } fails { hubspot.Error } {
+    let page = hubspot.Query.new(portal.Deal.select().with(portal.Deal.dealname()).with(portal.Deal.amount()))
+        .filter(portal.Deal.dealstage().one_of([.SalesClosedWon, .RenewalsClosedWon]))
+        .filter(portal.Deal.amount().gt(amount))
+        .sort(portal.Deal.amount(), true)
+        .run()?
+    let out: Vec<str> = []
+    for deal in page.records {
+        let name = deal.get(portal.Deal.dealname())? ?? "(no name)"
+        let size = deal.get(portal.Deal.amount())? ?? 0.0
+        out.push("$name: $size")
+    }
+    out
+}
+
+/// Creates a contact who works at `company`.
+pub fn add_lead(email: str, company: hubspot.Id<portal.Company>) -> hubspot.Id<portal.Contact> needs { hubspot.Api } fails { hubspot.Error } {
+    let draft = hubspot.Draft.new<portal.Contact>()
+    draft.set(portal.Contact.email(), email)
+    draft.set(portal.Contact.lifecyclestage(), .Lead)
+    draft.link(company, portal.Contact.to_company_primary())
+    hubspot.create(draft)?.id()
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        let token = std.sys.Env.var("HUBSPOT_ACCESS_TOKEN") ?? ""
+        provide { hubspot.Api.Live(hubspot.Config { token }) } {
+            try {
+                for line in big_wins(10_000.0)? { std.sys.Stdio.eprintln(line) }
+                0
+            } catch {
+                e => {
+                    std.sys.Stdio.eprintln(e.describe())
+                    1
+                }
+            }
+        }
+    }
+}

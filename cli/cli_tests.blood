@@ -1,0 +1,128 @@
+namespace hubspot.cli
+
+/// A small portal. `stage` is the ID of the deal stage "Won", and `down` answers every request
+/// for contacts with a server error.
+layer Portal(stage: str, down: bool): hubspot.Api {
+    fn send(req: hubspot.Request) -> str fails { hubspot.Error } { answer(req.path, stage, down)? }
+}
+
+fn refuse(status: u16, category: str) -> hubspot.Error {
+    hubspot.Error.Api { error: hubspot.ApiError { status, category: category.clone(), correlation_id: "changes each time" } }
+}
+
+fn answer(path: str, stage: str, down: bool) -> str fails { hubspot.Error } {
+    match path {
+        "/account-info/2026-09/details" => r#"{"portalId":7,"accountType":"STANDARD"}"#,
+        "/crm-object-schemas/2026-09/schemas" => r#"{"results":[{"objectTypeId":"2-9","name":"pet","labels":{"plural":"Pets"}}]}"#,
+        "/crm/properties/2026-09/contacts" => {
+            if down { fail refuse(503, "") }
+            r#"{"results":[{"name":"score","label":"Score","type":"number","fieldType":"number","calculated":true},{"name":"email","label":"Email","type":"string","fieldType":"text","hasUniqueValue":true,"options":[]}]}"#
+        }
+        "/crm/properties/2026-09/deals" => r#"{"results":[{"name":"dealstage","label":"Stage","type":"enumeration","fieldType":"radio","options":[]}]}"#,
+        "/crm/properties/2026-09/2-9" => r#"{"results":[{"name":"born","type":"date","fieldType":"date","modificationMetadata":{"readOnlyValue":true}}]}"#,
+        "/crm/pipelines/2026-09/deals" => r#"{"results":[{"id":"p2","label":"Late","displayOrder":1,"stages":[]},{"id":"p1","label":"Main","displayOrder":0,"stages":[{"id":"gone","label":"Gone","archived":true},{"id":"STAGE","label":"Won"}]}]}"#.replace("STAGE", stage),
+        "/crm/associations/2026-09/deals/contacts/labels" => r#"{"results":[{"category":"HUBSPOT_DEFINED","typeId":3,"label":null}]}"#,
+        "/crm/associations/2026-09/contacts/2-9/labels" => fail refuse(403, "MISSING_SCOPES"),
+        "/crm/properties/2026-09/leads" => fail refuse(403, "MISSING_SCOPES"),
+        _ => fail refuse(400, "VALIDATION_ERROR"),
+    }
+}
+
+test "a pull reads objects, pipelines and associations" {
+    provide { Portal("won", false), std.sys.Stdio.Capture } {
+        let def = pull([])?
+        assert def.portal_id == .Some(7)
+        assert def.objects.map({ o => o.object_type.clone() }) == ["2-9", "contacts", "deals"]
+        assert def.objects[0].name == "pet"
+        assert def.objects[0].properties[0].read_only
+        assert def.objects[1].properties[0].unique
+        assert def.objects[1].properties[1].read_only
+        assert def.objects[2].pipelines[0].id == "p1"
+        assert def.objects[2].pipelines[0].stages.len() == 1
+        assert def.labels.len() == 1
+        assert def.labels[0].label == .None
+        assert def.skipped.any({ s => s.what == "object leads" && s.reason == "HubSpot answered 403 (MISSING_SCOPES)" })
+        assert def.skipped.any({ s => s.what == "associations of contacts to 2-9" })
+    }
+}
+
+test "a pull can be limited to some objects" {
+    provide { Portal("won", false), std.sys.Stdio.Capture } {
+        let def = pull(["contacts", "pet"])?
+        assert def.objects.map({ o => o.object_type.clone() }) == ["2-9", "contacts"]
+        assert def.only == ["contacts", "pet"]
+    }
+}
+
+test "a server error stops the pull and keeps the old file" {
+    provide { Portal("won", true), std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write_atomic("portal.json", "old")?
+        let got = try { run_pull("portal.json", [])? } catch { s => stopped(s) }
+        assert got == 2
+        assert std.sys.Fs.read_text("portal.json")? == "old"
+    }
+}
+
+test "pull, generate and check agree, and check finds a change" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        provide { Portal("won", false) } {
+            assert (try { run_pull("portal.json", [])? } catch { _ => 9 }) == 0
+            assert (try { run_generate("portal.json", "out/portal")? } catch { _ => 9 }) == 0
+            assert (try { run_online(.Check { definition: "portal.json", out: "out/portal", offline: false })? } catch { _ => 9 }) == 0
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        provide { Portal("won_2", false) } {
+            assert (try { run_online(.Check { definition: "portal.json", out: "out/portal", offline: false })? } catch { _ => 9 }) == 1
+        }
+        let said = std.sys.Stdio.Capture.stdout_text()?
+        assert said.contains("removed stage deals/p1/won (Won)")
+        assert said.contains("added stage deals/p1/won_2 (Won)")
+    }
+}
+
+fn save(objects: Vec<str>) needs { std.sys.Fs } fails { Stop } {
+    let def = hubspot.gen.Definition { format: hubspot.gen.FORMAT, api_version: "2026-09", objects: [], labels: [] }
+    for name in objects {
+        def.objects.push(hubspot.gen.ObjectDef { object_type: name.clone(), name: name.clone(), label: "", properties: [] })
+    }
+    write_file("portal.json", def.to_text())?
+}
+
+test "generate deletes only its own old files and keeps the manifest" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        try {
+            save(["a", "b"])?
+            let _ = run_generate("portal.json", "portal")?
+            write_file("portal/package.blood", "mine")?
+            write_file("portal/extra.blood", "namespace portal\n")?
+            save(["a"])?
+            assert run_check("portal.json", "portal", .None)? == 1
+            let _ = run_generate("portal.json", "portal")?
+            assert !exists("portal/b.blood")?
+            assert read_file("portal/package.blood")? == "mine"
+            assert exists("portal/extra.blood")?
+            assert run_check("portal.json", "portal", .None)? == 0
+        } catch { s => assert s.text == "" }
+    }
+}
+
+test "generate does not overwrite a file that it did not make" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        try {
+            save(["a"])?
+            std.sys.Fs.make_dir_all("portal")?
+            write_file("portal/a.blood", "namespace portal\n")?
+        } catch { _ => assert false }
+        let got = try { let _ = run_generate("portal.json", "portal")?; "" } catch { s => s.text }
+        assert got == "portal/a.blood is not a generated file; move it to another folder"
+    }
+}
+
+test "only this machine can use plain HTTP" {
+    assert is_local("http://localhost:8080")
+    assert is_local("http://127.0.0.1")
+    assert !is_local("http://localhost.example.com")
+    assert !is_local("http://localhost:80@example.com")
+    assert !is_local("http://localhost:80/x")
+    assert !is_local("http://example.com")
+}

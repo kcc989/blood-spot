@@ -1,0 +1,139 @@
+namespace hubspot.gen
+
+fn prop(name: str, data_type: str, field_type: str, move options: Vec<OptionDef> = []) -> PropertyDef {
+    PropertyDef { name: name.clone(), label: "", data_type: data_type.clone(), field_type: field_type.clone(), options }
+}
+
+fn option(value: str, label: str) -> OptionDef { OptionDef { value: value.clone(), label: label.clone() } }
+
+fn object(object_type: str, name: str, move properties: Vec<PropertyDef>) -> ObjectDef {
+    ObjectDef { object_type: object_type.clone(), name: name.clone(), label: name.clone(), properties }
+}
+
+fn portal(move objects: Vec<ObjectDef>, move labels: Vec<LabelDef> = []) -> Definition {
+    Definition { format: FORMAT, api_version: "2026-09", objects, labels }
+}
+
+/// The text of the one file that `def` gives.
+fn only(def: Definition) -> str {
+    let files = generate(def, "portal")
+    if files.len() == 1 { files[0].text.clone() } else { "${files.len()} files" }
+}
+
+test "type names" {
+    assert pascal("closedwon") == "Closedwon"
+    assert pascal("OPEN_DEAL") == "OpenDeal"
+    assert pascal("salesQualifiedLead") == "SalesQualifiedLead"
+    assert pascal("50-100 people") == "N50100People"
+    assert pascal("Café") == "Cafu00e9"
+    assert pascal("--") == "Unnamed"
+}
+
+test "function names" {
+    assert snake("firstname") == "firstname"
+    assert snake("Primary contact (EU)") == "primary_contact_eu"
+    assert snake("type") == "type_"
+    assert snake("id") == "id_"
+    assert snake("2nd_email") == "n2nd_email"
+}
+
+test "text can't leave a string literal or a comment" {
+    assert quoted(r#"a"b\c${x}"#) == r#""a\"b\\c$${x}""#
+    assert quoted("a\n\t") == r#""a\n\t""#
+    assert one_line("a\n  pub fn evil() {}\r\n[[x]]") == "a pub fn evil() {} [x]"
+}
+
+test "a number as a value gives the label's name" {
+    assert variant_text("1", "Open") == "Open"
+    assert variant_text("open", "Is open") == "open"
+    assert variant_text("10", "10") == "10"
+}
+
+test "each data type has a value type" {
+    let text = only(portal([object("contacts", "contact", [
+        prop("a", "string", "text"),
+        prop("b", "number", "number"),
+        prop("c", "bool", "booleancheckbox"),
+        prop("d", "enumeration", "booleancheckbox", [option("true", "Yes"), option("false", "No")]),
+        prop("e", "date", "date"),
+        prop("f", "datetime", "date"),
+        prop("g", "enumeration", "select", [option("x", "X")]),
+        prop("h", "enumeration", "checkbox", [option("x", "X")]),
+        prop("i", "enumeration", "select"),
+        prop("j", "enumeration", "checkbox"),
+        prop("k", "something_new", "text"),
+    ])]))
+    let want = ["a:str", "b:f64", "c:bool", "d:bool", "e:std.time.Date", "f:std.time.Timestamp", "g:ContactG", "h:Vec<ContactH>", "i:str", "j:Vec<str>", "k:str"]
+    for w in want {
+        let parts = w.split(":")
+        assert text.contains("pub fn Contact.${parts[0]}() -> hubspot.Prop<Contact, ${parts[1]}, hubspot.Writable>")
+    }
+}
+
+test "choices with the same label are told apart by value, in any order" {
+    let one = only(portal([object("contacts", "contact", [prop("p", "enumeration", "select", [option("1", "Other"), option("7", "Other")])])]))
+    assert one.contains("\"1\" => .Other,")
+    assert one.contains("\"7\" => .Other_7,")
+}
+
+test "a choice can't take the name of the catch-all" {
+    let text = only(portal([object("contacts", "contact", [prop("p", "enumeration", "select", [option("unlisted", "")])])]))
+    assert text.contains("\"unlisted\" => .Unlisted_unlisted,")
+}
+
+test "stages come from the pipelines" {
+    let deal = object("deals", "deal", [prop("dealstage", "enumeration", "radio"), prop("pipeline", "enumeration", "select")])
+    deal.pipelines.push(PipelineDef { id: "default", label: "Sales", stages: [StageDef { id: "s1", label: "Won" }] })
+    deal.pipelines.push(PipelineDef { id: "88", label: "Renewals", stages: [StageDef { id: "991", label: "Won" }] })
+    let text = only(portal([deal]))
+    assert text.contains("\"s1\" => .SalesWon,")
+    assert text.contains("\"991\" => .RenewalsWon,")
+    assert text.contains("\"88\" => .Renewals,")
+}
+
+test "links go only to objects in the definition" {
+    let files = generate(portal([object("companies", "company", []), object("contacts", "contact", [])], [
+        LabelDef { from: "contacts", to: "companies", category: "HUBSPOT_DEFINED", type_id: 1, label: .Some("Primary") },
+        LabelDef { from: "contacts", to: "companies", category: "HUBSPOT_DEFINED", type_id: 279 },
+        LabelDef { from: "contacts", to: "deals", category: "HUBSPOT_DEFINED", type_id: 4 },
+    ]), "portal")
+    assert files[1].path == "contact.blood"
+    assert files[1].text.contains("pub fn Contact.to_company_primary() -> hubspot.Label<Contact, Company>")
+    assert files[1].text.contains("pub fn Contact.to_company() -> hubspot.Label<Contact, Company>")
+    assert !files[1].text.contains("deal")
+}
+
+test "portal.json round trip" {
+    let def = portal([object("deals", "deal", []), object("contacts", "contact", [prop("b", "string", "text"), prop("a", "string", "text")])])
+    def.sort()
+    let text = def.to_text()
+    let back = Definition.parse(text)?
+    assert back.to_text() == text
+    assert back.objects[0].object_type == "contacts"
+    assert back.objects[0].properties[0].name == "a"
+}
+
+test "a definition with another format is refused" {
+    let got = try { let _ = Definition.parse(r#"{"format":9,"api_version":"x","objects":[],"labels":[]}"#)?; "read" } catch { e => e.describe() }
+    assert got == "it has format 9, but this version reads format 1; pull the portal again"
+}
+
+test "a diff names each change once" {
+    let old = portal([object("contacts", "contact", [prop("gone", "enumeration", "select", [option("x", "X")]), prop("kept", "string", "text")])])
+    let new = portal([object("contacts", "contact", [prop("kept", "number", "number"), prop("made", "string", "text")]), object("deals", "deal", [prop("amount", "number", "number")])])
+    assert diff(old, new) == [
+        "removed property contacts.gone (enumeration/select)",
+        "changed property contacts.kept: string/text is now number/number",
+        "added property contacts.made (string/text)",
+        "added object deals (deal)",
+    ]
+    assert diff(old, old).len() == 0
+}
+
+test "namespaces" {
+    assert is_namespace("portal")
+    assert !is_namespace("Portal")
+    assert !is_namespace("my-portal")
+    assert !is_namespace("test")
+    assert !is_namespace("")
+}

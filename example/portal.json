@@ -1,0 +1,785 @@
+{
+  "format": 1,
+  "api_version": "2026-09",
+  "portal_id": 12345,
+  "only": [],
+  "objects": [
+    {
+      "object_type": "2-7841",
+      "name": "pet",
+      "label": "Pets",
+      "properties": [
+        {
+          "name": "createdate",
+          "label": "Create date",
+          "description": "",
+          "data_type": "datetime",
+          "field_type": "date",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_object_id",
+          "label": "Record ID",
+          "description": "The unique ID for this record. This value is set automatically by HubSpot.",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": true,
+          "unique": true,
+          "options": []
+        },
+        {
+          "name": "hubspot_owner_id",
+          "label": "Owner",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "pet_name",
+          "label": "Pet name",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "vaccinated",
+          "label": "Vaccinated",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "booleancheckbox",
+          "read_only": false,
+          "unique": false,
+          "options": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ]
+        }
+      ],
+      "pipelines": []
+    },
+    {
+      "object_type": "companies",
+      "name": "company",
+      "label": "companies",
+      "properties": [
+        {
+          "name": "createdate",
+          "label": "Create date",
+          "description": "",
+          "data_type": "datetime",
+          "field_type": "date",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "domain",
+          "label": "Domain",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_object_id",
+          "label": "Record ID",
+          "description": "The unique ID for this record. This value is set automatically by HubSpot.",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": true,
+          "unique": true,
+          "options": []
+        },
+        {
+          "name": "hubspot_owner_id",
+          "label": "Owner",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "industry",
+          "label": "Industry",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": [
+            {
+              "value": "ACCOUNTING",
+              "label": "Accounting"
+            },
+            {
+              "value": "AIRLINES_AVIATION",
+              "label": "Airlines/Aviation"
+            }
+          ]
+        },
+        {
+          "name": "name",
+          "label": "Company name",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "numberofemployees",
+          "label": "Employees",
+          "description": "",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        }
+      ],
+      "pipelines": []
+    },
+    {
+      "object_type": "contacts",
+      "name": "contact",
+      "label": "contacts",
+      "properties": [
+        {
+          "name": "createdate",
+          "label": "Create date",
+          "description": "",
+          "data_type": "datetime",
+          "field_type": "date",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "date_of_birth",
+          "label": "Birthday",
+          "description": "",
+          "data_type": "date",
+          "field_type": "date",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "description": "A contact's email address",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": true,
+          "options": []
+        },
+        {
+          "name": "firstname",
+          "label": "First name",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_analytics_num_visits",
+          "label": "Visits",
+          "description": "",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_email_optout",
+          "label": "Unsubscribed from all email",
+          "description": "",
+          "data_type": "bool",
+          "field_type": "booleancheckbox",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_object_id",
+          "label": "Record ID",
+          "description": "The unique ID for this record. This value is set automatically by HubSpot.",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": true,
+          "unique": true,
+          "options": []
+        },
+        {
+          "name": "hubspot_owner_id",
+          "label": "Owner",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "interests",
+          "label": "Interests",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "checkbox",
+          "read_only": false,
+          "unique": false,
+          "options": [
+            {
+              "value": "Dogs",
+              "label": "Dogs"
+            },
+            {
+              "value": "Cats & more",
+              "label": "Cats & more"
+            },
+            {
+              "value": "Café",
+              "label": "Café"
+            }
+          ]
+        },
+        {
+          "name": "lastname",
+          "label": "Last name",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "lifecyclestage",
+          "label": "Lifecycle stage",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "radio",
+          "read_only": false,
+          "unique": false,
+          "options": [
+            {
+              "value": "subscriber",
+              "label": "Subscriber"
+            },
+            {
+              "value": "lead",
+              "label": "Lead"
+            },
+            {
+              "value": "customer",
+              "label": "Customer"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            },
+            {
+              "value": "48291",
+              "label": "Churned \"for good\" $1"
+            }
+          ]
+        },
+        {
+          "name": "type",
+          "label": "Type \"x\" \\ $y\n[[evil]]",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        }
+      ],
+      "pipelines": []
+    },
+    {
+      "object_type": "deals",
+      "name": "deal",
+      "label": "deals",
+      "properties": [
+        {
+          "name": "amount",
+          "label": "Amount",
+          "description": "",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "closedate",
+          "label": "Close date",
+          "description": "",
+          "data_type": "datetime",
+          "field_type": "date",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "createdate",
+          "label": "Create date",
+          "description": "",
+          "data_type": "datetime",
+          "field_type": "date",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "dealname",
+          "label": "Deal name",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "dealstage",
+          "label": "Deal stage",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "radio",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_object_id",
+          "label": "Record ID",
+          "description": "The unique ID for this record. This value is set automatically by HubSpot.",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": true,
+          "unique": true,
+          "options": []
+        },
+        {
+          "name": "hubspot_owner_id",
+          "label": "Owner",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "pipeline",
+          "label": "Pipeline",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        }
+      ],
+      "pipelines": [
+        {
+          "id": "default",
+          "label": "Sales",
+          "stages": [
+            {
+              "id": "appointmentscheduled",
+              "label": "Appointment scheduled"
+            },
+            {
+              "id": "closedwon",
+              "label": "Closed won"
+            },
+            {
+              "id": "closedlost",
+              "label": "Closed lost"
+            }
+          ]
+        },
+        {
+          "id": "88123",
+          "label": "Renewals",
+          "stages": [
+            {
+              "id": "991",
+              "label": "Closed won"
+            },
+            {
+              "id": "992",
+              "label": "Closed lost"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "object_type": "tickets",
+      "name": "ticket",
+      "label": "tickets",
+      "properties": [
+        {
+          "name": "createdate",
+          "label": "Create date",
+          "description": "",
+          "data_type": "datetime",
+          "field_type": "date",
+          "read_only": true,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_object_id",
+          "label": "Record ID",
+          "description": "The unique ID for this record. This value is set automatically by HubSpot.",
+          "data_type": "number",
+          "field_type": "number",
+          "read_only": true,
+          "unique": true,
+          "options": []
+        },
+        {
+          "name": "hs_pipeline",
+          "label": "Pipeline",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hs_pipeline_stage",
+          "label": "Status",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "hubspot_owner_id",
+          "label": "Owner",
+          "description": "",
+          "data_type": "enumeration",
+          "field_type": "select",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        },
+        {
+          "name": "subject",
+          "label": "Subject",
+          "description": "",
+          "data_type": "string",
+          "field_type": "text",
+          "read_only": false,
+          "unique": false,
+          "options": []
+        }
+      ],
+      "pipelines": [
+        {
+          "id": "0",
+          "label": "Support",
+          "stages": [
+            {
+              "id": "1",
+              "label": "New"
+            },
+            {
+              "id": "4",
+              "label": "Closed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "labels": [
+    {
+      "from": "2-7841",
+      "to": "contacts",
+      "category": "USER_DEFINED",
+      "type_id": 51,
+      "label": null
+    },
+    {
+      "from": "2-7841",
+      "to": "contacts",
+      "category": "USER_DEFINED",
+      "type_id": 53,
+      "label": "Owner"
+    },
+    {
+      "from": "companies",
+      "to": "contacts",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 2,
+      "label": "Primary"
+    },
+    {
+      "from": "companies",
+      "to": "contacts",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 280,
+      "label": null
+    },
+    {
+      "from": "companies",
+      "to": "contacts",
+      "category": "USER_DEFINED",
+      "type_id": 37,
+      "label": "Billing contact"
+    },
+    {
+      "from": "companies",
+      "to": "deals",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 6,
+      "label": "Primary"
+    },
+    {
+      "from": "companies",
+      "to": "deals",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 342,
+      "label": null
+    },
+    {
+      "from": "contacts",
+      "to": "2-7841",
+      "category": "USER_DEFINED",
+      "type_id": 52,
+      "label": null
+    },
+    {
+      "from": "contacts",
+      "to": "2-7841",
+      "category": "USER_DEFINED",
+      "type_id": 54,
+      "label": "Pet"
+    },
+    {
+      "from": "contacts",
+      "to": "companies",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 1,
+      "label": "Primary"
+    },
+    {
+      "from": "contacts",
+      "to": "companies",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 279,
+      "label": null
+    },
+    {
+      "from": "contacts",
+      "to": "companies",
+      "category": "USER_DEFINED",
+      "type_id": 36,
+      "label": "Billing contact"
+    },
+    {
+      "from": "contacts",
+      "to": "contacts",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 449,
+      "label": null
+    },
+    {
+      "from": "contacts",
+      "to": "deals",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 4,
+      "label": null
+    },
+    {
+      "from": "contacts",
+      "to": "tickets",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 15,
+      "label": null
+    },
+    {
+      "from": "deals",
+      "to": "companies",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 5,
+      "label": "Primary"
+    },
+    {
+      "from": "deals",
+      "to": "companies",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 341,
+      "label": null
+    },
+    {
+      "from": "deals",
+      "to": "contacts",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 3,
+      "label": null
+    },
+    {
+      "from": "tickets",
+      "to": "contacts",
+      "category": "HUBSPOT_DEFINED",
+      "type_id": 16,
+      "label": null
+    }
+  ],
+  "skipped": [
+    {
+      "what": "object appointments",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object calls",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object carts",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object commerce_payments",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object communications",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object contracts",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object courses",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object discounts",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object emails",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object feedback_submissions",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object fees",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object goal_targets",
+      "reason": "HubSpot answered 403 (MISSING_SCOPES)"
+    },
+    {
+      "what": "object invoices",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object leads",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object line_items",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object listings",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object meetings",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object notes",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object orders",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object partner_clients",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object partner_services",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object postal_mail",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object products",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object projects",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object quotes",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object services",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object subscriptions",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object tasks",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object taxes",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    },
+    {
+      "what": "object users",
+      "reason": "HubSpot answered 400 (VALIDATION_ERROR)"
+    }
+  ]
+}

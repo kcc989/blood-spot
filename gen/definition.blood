@@ -1,0 +1,120 @@
+/// A portal definition: the objects, properties, pipelines and association labels of one HubSpot
+/// portal. `portal.json` holds one.
+namespace hubspot.gen
+
+/// The version of the `portal.json` layout.
+pub const FORMAT: u64 = 1
+
+@derive(std.Json)
+pub struct Definition {
+    pub format: u64,
+    /// The HubSpot API version that the definition came from.
+    pub api_version: str,
+    pub portal_id: Option<u64> = .None,
+    /// The objects that the pull was limited to. Empty means every object.
+    pub only: Vec<str> = [],
+    pub objects: Vec<ObjectDef>,
+    pub labels: Vec<LabelDef>,
+    /// What the pull could not read.
+    pub skipped: Vec<Skipped> = [],
+}
+
+@derive(std.Json)
+pub struct ObjectDef {
+    /// HubSpot's name in a URL, such as `contacts`, or the ID of a custom object, such as `2-123`.
+    pub object_type: str,
+    /// The singular name, such as `contact`. The generated type gets its name from this.
+    pub name: str,
+    /// The name that people see in HubSpot.
+    pub label: str,
+    pub properties: Vec<PropertyDef>,
+    pub pipelines: Vec<PipelineDef> = [],
+}
+
+@derive(std.Json)
+pub struct PropertyDef {
+    pub name: str,
+    pub label: str,
+    pub description: str = "",
+    /// HubSpot's data type, such as `enumeration`.
+    pub data_type: str,
+    /// HubSpot's form field, such as `checkbox`.
+    pub field_type: str,
+    pub read_only: bool = false,
+    pub unique: bool = false,
+    pub options: Vec<OptionDef> = [],
+}
+
+/// One choice of a property.
+@derive(std.Json)
+pub struct OptionDef {
+    pub value: str,
+    pub label: str,
+}
+
+@derive(std.Json)
+pub struct PipelineDef {
+    pub id: str,
+    pub label: str,
+    pub stages: Vec<StageDef>,
+}
+
+@derive(std.Json)
+pub struct StageDef {
+    pub id: str,
+    pub label: str,
+}
+
+/// A kind of link from one object type to another. HubSpot has one for each direction.
+@derive(std.Json)
+pub struct LabelDef {
+    pub from: str,
+    pub to: str,
+    pub category: str,
+    pub type_id: u64,
+    /// `.None` is the plain link, with no label.
+    pub label: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Skipped {
+    pub what: str,
+    pub reason: str,
+}
+
+/// Why a definition can't be used.
+@derive(Eq, Show)
+pub enum DefinitionError {
+    NotJson { detail: str },
+    Format { found: u64 },
+}
+
+pub fn DefinitionError.describe(e: DefinitionError) -> str {
+    match e {
+        .NotJson { detail } => "it is not a portal definition: $detail",
+        .Format { found } => "it has format $found, but this version reads format $FORMAT; pull the portal again",
+    }
+}
+
+/// Reads the text of a `portal.json`.
+pub fn Definition.parse(text: str) -> Definition fails { DefinitionError } {
+    let def = try { std.json.decode<Definition>(text)? } catch { bad => fail DefinitionError.NotJson { detail: bad.format() } }
+    if def.format != FORMAT { fail DefinitionError.Format { found: def.format } }
+    def
+}
+
+/// The text of a `portal.json`. Sort the definition first, so that two pulls of the same portal
+/// give the same text.
+pub fn Definition.to_text(def: Definition) -> str { "${std.json.encode_pretty<Definition>(def)}\n" }
+
+/// Puts everything in a fixed order, except options, pipelines and stages, which keep HubSpot's.
+pub fn Definition.sort(mut def: Definition) {
+    def.objects.sort_by({ (a: ObjectDef, b: ObjectDef) -> std.Ordering => a.object_type.cmp(b.object_type) })
+    for o in mut def.objects {
+        o.properties.sort_by({ (a: PropertyDef, b: PropertyDef) -> std.Ordering => a.name.cmp(b.name) })
+    }
+    def.labels.sort_by({ (a: LabelDef, b: LabelDef) -> std.Ordering => label_key(a).cmp(label_key(b)) })
+    def.skipped.sort_by({ (a: Skipped, b: Skipped) -> std.Ordering => a.what.cmp(b.what) })
+}
+
+priv fn label_key(l: LabelDef) -> str { "${l.from}\n${l.to}\n${l.category}\n${std.text.fmt_hex_u64(l.type_id, 16)}" }

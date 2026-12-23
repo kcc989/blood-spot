@@ -11,9 +11,11 @@ pub trait Object {
 }
 
 /// Marks a property that code can change.
+@derive(Copy)
 pub struct Writable {}
 
 /// Marks a property that only HubSpot can change.
+@derive(Copy)
 pub struct ReadOnly {}
 
 /// Property `name` of object `O`, which holds a `T`. `M` is [[Writable]] or [[ReadOnly]].

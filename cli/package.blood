@@ -1,0 +1,11 @@
+/// The `hubspot` command: pulls a portal definition and generates Blood types from it.
+Package {
+    name: "hubspot.cli"
+    version: "0.1.0"
+    entry: "hubspot.cli.main"
+    deps: [
+        Dep { name: "hubspot", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "hubspot.gen", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

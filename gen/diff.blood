@@ -1,0 +1,78 @@
+/// What changed between two portal definitions.
+namespace hubspot.gen
+
+/// One thing that a portal has. `parent` is the thing that holds it.
+priv struct Fact {
+    name: str,
+    parent: str,
+    detail: str,
+}
+
+priv fn property_detail(p: PropertyDef) -> str {
+    let out = "${p.data_type}/${p.field_type}"
+    if p.read_only { out.push(", read only") }
+    if p.unique { out.push(", unique") }
+    out
+}
+
+/// Every fact that can change the generated types.
+priv fn facts(def: Definition) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for o in def.objects {
+        let object = "object ${o.object_type}"
+        out.push(Fact { name: object.clone(), parent: "", detail: o.name.clone() })
+        for p in o.properties {
+            let property = "property ${o.object_type}.${p.name}"
+            out.push(Fact { name: property.clone(), parent: object.clone(), detail: property_detail(p) })
+            for c in p.options {
+                out.push(Fact { name: "option ${o.object_type}.${p.name} = ${c.value}", parent: property.clone(), detail: c.label.clone() })
+            }
+        }
+        for line in o.pipelines {
+            let pipeline = "pipeline ${o.object_type}/${line.id}"
+            out.push(Fact { name: pipeline.clone(), parent: object.clone(), detail: line.label.clone() })
+            for s in line.stages {
+                out.push(Fact { name: "stage ${o.object_type}/${line.id}/${s.id}", parent: pipeline.clone(), detail: s.label.clone() })
+            }
+        }
+    }
+    for l in def.labels {
+        out.push(Fact {
+            name: "association ${l.from} to ${l.to} (${l.category} ${l.type_id})",
+            parent: "",
+            detail: match l.label { .Some(text) => text.clone(), .None => "no label" },
+        })
+    }
+    out
+}
+
+priv fn by_name(all: Vec<Fact>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for f in all { out.insert(f.name.clone(), f.detail.clone()) }
+    out
+}
+
+/// One line for each change from `old` to `new`. A new or removed object or property is one line,
+/// without a line for each thing in it. Changes to descriptions are left out.
+pub fn diff(old: Definition, new: Definition) -> Vec<str> {
+    let before = facts(old)
+    let after = facts(new)
+    let had = by_name(before)
+    let has = by_name(after)
+    let out: Vec<str> = []
+    for f in before {
+        if has.contains(f.name) || (f.parent.len() > 0 && !has.contains(f.parent)) { continue }
+        out.push("removed ${f.name} (${f.detail})")
+    }
+    for f in after {
+        match had.lookup(f.name) {
+            .Some(was) => {
+                if was != f.detail { out.push("changed ${f.name}: $was is now ${f.detail}") }
+            }
+            .None => {
+                if f.parent.len() == 0 || had.contains(f.parent) { out.push("added ${f.name} (${f.detail})") }
+            }
+        }
+    }
+    out
+}
