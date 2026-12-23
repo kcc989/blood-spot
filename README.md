@@ -13,6 +13,9 @@ The SDK uses version `2026-09` of the HubSpot API.
 
 The tests use a simulated HubSpot. Nobody has run this SDK against a real portal yet.
 
+Blood is early pre-alpha, and its authors say not to use its TLS in production. Use a test portal, not
+production data.
+
 ## Packages
 
 | Folder | What it is |
