@@ -1,0 +1,130 @@
+namespace hubspot.tests
+
+/// A clock that moves only when code sleeps.
+layer SleepClock: std.sys.Clock {
+    let slept: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn now() -> u64 { std.sync.Shared.with_mutex(slept, { ns => ns }) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) { std.sync.Shared.with_mutex(slept, { mut ns => ns += d.ns.to_u64() }) }
+}
+
+fn config() -> hubspot.Config { hubspot.Config { token: "secret-token", max_attempts: 3, base_delay_ms: 1 } }
+
+fn reply(status: u16, body: str) -> http.StubReply {
+    http.StubReply.Ok { status, body: std.bytes.of_str(body) }
+}
+
+test "a request carries the token and asks for JSON" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, hubspot.Api.Live(config()) } {
+        http.ClientStubCtrl.on_get("/ping", 200, "{}")
+        assert hubspot.Api.send(hubspot.Request.get("/ping"))? == "{}"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "https://api.hubapi.com/ping"
+        assert sent[0].headers.get("Authorization") == .Some("Bearer secret-token")
+        assert sent[0].headers.get("Accept") == .Some("application/json")
+    }
+}
+
+test "an error response becomes a typed error" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, hubspot.Api.Live(config()) } {
+        http.ClientStubCtrl.on_get("/x", 404, r#"{"status":"error","message":"no contact","category":"OBJECT_NOT_FOUND","correlationId":"c-1"}"#)
+        let got = try hubspot.Api.send(hubspot.Request.get("/x"))
+        assert got == .Err(hubspot.Error.Api { error: hubspot.ApiError { status: 404, category: "OBJECT_NOT_FOUND", message: "no contact", correlation_id: "c-1" } })
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "an error response that is not JSON keeps its status" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, hubspot.Api.Live(config()) } {
+        http.ClientStubCtrl.on_get("/x", 418, "<html>")
+        let got = try hubspot.Api.send(hubspot.Request.get("/x"))
+        assert got == .Err(hubspot.Error.Api { error: hubspot.ApiError { status: 418 } })
+    }
+}
+
+/// Every request gets this answer.
+fn always(reply: http.StubReply) -> http.ClientStubConfig { http.ClientStubConfig.empty().with_default_reply(reply.clone()) }
+
+/// How often `req` is sent before the client gives up.
+fn sends(req: hubspot.Request) -> u64 needs { hubspot.Api, http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_requests()
+    let _ = try hubspot.Api.send(req)
+    http.ClientStubCtrl.request_count()
+}
+
+test "a safe request is tried again after a server error" {
+    provide { http.Client.Stub(always(reply(503, ""))), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.get("/x")) == 3
+    }
+    provide { http.Client.Stub(always(reply(502, ""))), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.query("/search", "{}")) == 3
+    }
+}
+
+test "a create is not sent again after a server error" {
+    provide { http.Client.Stub(always(reply(503, ""))), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.post("/x", "{}")) == 1
+    }
+}
+
+test "a create is sent again after a rate limit" {
+    provide { http.Client.Stub(always(reply(429, r#"{"policyName":"TEN_SECONDLY_ROLLING"}"#))), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.post("/x", "{}")) == 3
+    }
+}
+
+test "the daily limit stops at once" {
+    provide { http.Client.Stub(always(reply(429, r#"{"policyName":"DAILY"}"#))), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.get("/x")) == 1
+    }
+}
+
+test "a wrong request is not tried again" {
+    provide { http.Client.Stub(always(reply(400, ""))), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.get("/x")) == 1
+    }
+}
+
+test "a create is not sent again when its reply was lost" {
+    let reset = http.StubReply.Err { kind: http.RequestError.Transport { detail: "reset" } }
+    provide { http.Client.Stub(always(reset)), SleepClock, hubspot.Api.Live(config()) } {
+        assert sends(hubspot.Request.post("/x", "{}")) == 1
+        assert sends(hubspot.Request.query("/x", "{}")) == 3
+        assert sends(hubspot.Request.get("/x")) == 3
+    }
+}
+
+test "pacing waits when the window is full" {
+    provide {
+        http.Client.Stub(http.ClientStubConfig.empty().with_default_reply(reply(200, "{}"))),
+        SleepClock,
+        hubspot.Api.Live(hubspot.Config { token: "t", max_requests: 2, window_ms: 1_000 }),
+    } {
+        for _ in 0..2 { let _ = hubspot.Api.send(hubspot.Request.get("/x"))? }
+        assert std.sys.Clock.now() == 0
+        for _ in 0..3 { let _ = hubspot.Api.send(hubspot.Request.get("/x"))? }
+        assert std.sys.Clock.now() == 2_000_000_000
+    }
+}
+
+test "a retry waits as long as HubSpot asks" {
+    let headers = http.ClientHeaders.new()
+    headers.set("Retry-After", "7")?
+    provide {
+        http.Client.Stub(http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status: 429, headers })),
+        SleepClock,
+        hubspot.Api.Live(hubspot.Config { token: "t", max_attempts: 2 }),
+    } {
+        let _ = try hubspot.Api.send(hubspot.Request.get("/x"))
+        assert std.sys.Clock.now() == 7_000_000_000
+    }
+}
+
+test "a token that can't be a header is refused before sending" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, hubspot.Api.Live(hubspot.Config { token: "a\nb" }) } {
+        assert (try hubspot.Api.send(hubspot.Request.get("/x"))) is .Err(.Usage { .. })
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

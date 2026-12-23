@@ -1,0 +1,155 @@
+/// The connection to HubSpot: authentication, pacing and retries.
+namespace hubspot
+
+/// The API version that this package uses. HubSpot supports a version for at least 18 months.
+pub const API_VERSION: str = "2026-09"
+
+/// How to reach HubSpot.
+pub struct Config {
+    /// A service key, a private app token or an OAuth access token.
+    pub token: str,
+    pub base_url: str = "https://api.hubapi.com",
+    /// Total tries for one request. `1` turns retries off.
+    pub max_attempts: u64 = 5,
+    pub base_delay_ms: u64 = 500,
+    pub max_delay_ms: u64 = 30_000,
+    /// The most requests to send in `window_ms`. `0` turns pacing off. HubSpot allows 100 in
+    /// 10 seconds on Free and Starter, and 190 on Professional and Enterprise.
+    pub max_requests: u64 = 100,
+    pub window_ms: u64 = 10_000,
+}
+
+/// One HubSpot request. `path` starts with `/`.
+@derive(Eq, Show)
+pub struct Request {
+    pub method: http.Method,
+    pub path: str,
+    /// JSON text.
+    pub body: Option<str> = .None,
+    /// Whether HubSpot can get this request twice without harm. A request that is not safe is
+    /// sent again only when HubSpot did not act on the first one.
+    pub repeatable: bool,
+}
+
+/// Sends requests to HubSpot. Every other function in this package goes through it.
+pub shareable service Api {
+    /// The body of a 2xx response.
+    fn send(req: Request) -> str fails { Error };
+}
+
+pub fn Request.get(path: str) -> Request {
+    Request { method: .Get, path: path.clone(), repeatable: true }
+}
+
+/// A `POST` that only reads, such as a search.
+pub fn Request.query(path: str, body: str) -> Request {
+    Request { method: .Post, path: path.clone(), body: .Some(body.clone()), repeatable: true }
+}
+
+/// A `POST` that creates or changes something.
+pub fn Request.post(path: str, body: str) -> Request {
+    Request { method: .Post, path: path.clone(), body: .Some(body.clone()), repeatable: false }
+}
+
+/// A write that has the same result when it is sent twice.
+pub fn Request.write(method: http.Method, path: str, move body: Option<str>) -> Request {
+    Request { method, path: path.clone(), body, repeatable: true }
+}
+
+priv const MS: u64 = 1_000_000
+
+/// The send times of the last `max_requests` requests.
+priv struct Pacer {
+    sent: Vec<u64>,
+    next: u64,
+}
+
+/// Books the next send and returns how long to wait for it, in nanoseconds.
+priv fn Pacer.book(mut p: Pacer, now: u64, max_requests: u64, window_ns: u64) -> u64 {
+    if max_requests == 0 { return 0 }
+    if p.sent.len() < max_requests {
+        p.sent.push(now)
+        return 0
+    }
+    let free_at = p.sent[p.next] + window_ns
+    let at = if free_at > now { free_at } else { now }
+    p.sent[p.next] = at
+    p.next = (p.next + 1) % max_requests
+    at - now
+}
+
+priv fn pause(ns: u64) needs { std.sys.Clock } {
+    if ns > 0 { std.sys.Clock.sleep(std.time.nanos(ns)) }
+}
+
+/// The wait before try number `attempt + 1`: HubSpot's own hint, or a doubling delay with jitter.
+priv fn backoff_ns(config: Config, attempt: u64, hint_secs: Option<u64>, noise: u64) -> u64 {
+    if hint_secs is .Some(secs) {
+        return std.num.min(secs, 3_600) * 1_000 * MS
+    }
+    let full = config.base_delay_ms
+    for _ in 1..attempt {
+        if full < config.max_delay_ms { full = full * 2 }
+    }
+    let capped = std.num.min(full, config.max_delay_ms) * MS
+    capped / 2 + noise % (capped / 2 + 1)
+}
+
+/// Whether to send the request again after `status`. HubSpot does nothing with a request that
+/// it answers with 429, so that status is safe for every request.
+priv fn retry_status(repeatable: bool, error: ApiError) -> bool {
+    if error.status == 429 { return error.policy != "DAILY" }
+    repeatable && http.is_retryable_status(error.status)
+}
+
+priv fn to_http(config: Config, req: Request) -> http.ClientRequest fails { Error } {
+    let built = http.ClientRequest.new(req.method, "${config.base_url}${req.path}")
+    if req.body is .Some(body) { built = built.with_json_body(body) }
+    try {
+        built.with_header("Accept", "application/json")?.with_bearer(config.token)?
+    } catch {
+        _ => fail Error.Usage { detail: "the access token is empty or has characters that a header can't hold" }
+    }
+}
+
+/// Sends requests over `http.Client` with the token, the pace and the retries of `config`.
+pub layer Api.Live(move config: Config): Api needs { http.Client, std.sys.Clock } {
+    let pacer: std.sync.Shared<std.sync.Mutex<Pacer>> = std.sync.Shared.new_mutex<Pacer>(Pacer { sent: [], next: 0 })
+
+    fn send(req: Request) -> str fails { Error } {
+        let built = to_http(config, req)?
+        let attempt: u64 = 1
+        loop {
+            let now = std.sys.Clock.now()
+            pause(std.sync.Shared.with_mutex(pacer, { mut p => p.book(now, config.max_requests, config.window_ms * MS) }))
+            let last = attempt >= config.max_attempts
+            let hint: Option<u64> = .None
+            let reply = try http.Client.execute(built)
+            match reply {
+                .Ok(resp) => {
+                    let body = try { resp.text()? } catch { e => fail Error.Decode { detail: e.describe() } }
+                    if resp.is_ok() { return body }
+                    let error = ApiError.from_body(resp.status, body)
+                    if last || !retry_status(req.repeatable, error) { fail Error.Api { error } }
+                    hint = resp.retry_after_secs()
+                }
+                .Err(e) => {
+                    // `execute` already knows that a failed connection sent nothing.
+                    let again = if req.repeatable { http.is_retryable_error(e) || lost_reply(e) } else { http.is_retryable_error(e) }
+                    if last || !again { fail Error.Transport { detail: e.describe() } }
+                }
+            }
+            pause(backoff_ns(config, attempt, hint, std.sys.Clock.now()))
+            attempt += 1
+        }
+    }
+}
+
+/// Whether the request may have reached the server before the connection failed.
+priv fn lost_reply(e: http.ClientError) -> bool {
+    match e {
+        .Request { kind, .. } => kind is .Transport { .. } | .BodyRead { .. } | .Timeout { .. },
+        .Response { .. } => false,
+    }
+}
+

@@ -1,0 +1,83 @@
+/// How Blood types map to property values. HubSpot sends and takes every value as text.
+namespace hubspot
+
+/// A type that a property can hold.
+pub trait Value {
+    /// Reads HubSpot's text. The text is never empty: an empty property reads as `.None`.
+    fn from_text(raw: str) -> Self from {} fails { std.Malformed }
+    /// The text to store.
+    fn to_text(v: Self) -> str
+    /// The text to compare with in a search.
+    fn to_search(v: Self) -> str
+}
+
+impl Value for str {
+    fn from_text(raw: str) -> str fails { std.Malformed } { raw.clone() }
+    fn to_text(v: str) -> str { v.clone() }
+    fn to_search(v: str) -> str { v.clone() }
+}
+
+impl Value for bool {
+    fn from_text(raw: str) -> bool fails { std.Malformed } {
+        if raw == "true" { true } else if raw == "false" { false } else { fail std.Malformed { at: 0 } }
+    }
+    fn to_text(v: bool) -> str { if v { "true" } else { "false" } }
+    fn to_search(v: bool) -> str { if v { "true" } else { "false" } }
+}
+
+impl Value for f64 {
+    fn from_text(raw: str) -> f64 fails { std.Malformed } { std.num.parse_f64(raw)? }
+    fn to_text(v: f64) -> str { plain(v) }
+    fn to_search(v: f64) -> str { plain(v) }
+}
+
+/// `v` as text, with no `.0` on a whole number.
+priv fn plain(v: f64) -> str {
+    let text = "$v"
+    (std.text.strip_suffix(text, ".0") ?? text).clone()
+}
+
+/// A calendar day with no time zone.
+impl Value for std.time.Date {
+    fn from_text(raw: str) -> std.time.Date fails { std.Malformed } {
+        if raw.contains("-") { return std.time.parse_date(raw)? }
+        std.time.utc(from_millis(raw)?).date
+    }
+    fn to_text(v: std.time.Date) -> str { std.time.format_date(v) }
+    fn to_search(v: std.time.Date) -> str { "${std.time.days_from_civil(v) * 86_400_000}" }
+}
+
+/// A point in time.
+impl Value for std.time.Timestamp {
+    fn from_text(raw: str) -> std.time.Timestamp fails { std.Malformed } {
+        if raw.contains("T") { return std.time.parse_rfc3339(raw)? }
+        from_millis(raw)?
+    }
+    fn to_text(v: std.time.Timestamp) -> str { "${v.ns / 1_000_000}" }
+    fn to_search(v: std.time.Timestamp) -> str { "${v.ns / 1_000_000}" }
+}
+
+priv fn from_millis(raw: str) -> std.time.Timestamp fails { std.Malformed } {
+    let ms = try { std.num.parse_i64(raw)? } catch { std.Overflow {} => fail std.Malformed { at: 0 }, std.Malformed {} => fail std.Malformed { at: 0 } }
+    let ns = try { ms.checked_mul(1_000_000)? } catch { std.Overflow {} => fail std.Malformed { at: 0 } }
+    std.time.Timestamp { ns }
+}
+
+/// The checked options of a property with several checkboxes.
+impl<T: Value> Value for Vec<T> {
+    fn from_text(raw: str) -> Vec<T> fails { std.Malformed } {
+        let out: Vec<T> = []
+        for part in raw.split(";") {
+            if part.len() > 0 { out.push(T.from_text(part)?) }
+        }
+        out
+    }
+    fn to_text(v: Vec<T>) -> str { join_options(v) }
+    fn to_search(v: Vec<T>) -> str { join_options(v) }
+}
+
+priv fn join_options<T: Value>(v: Vec<T>) -> str {
+    let parts: Vec<str> = []
+    for x in v { parts.push(T.to_text(x)) }
+    std.text.join(parts, ";")
+}
