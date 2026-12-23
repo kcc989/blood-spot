@@ -56,8 +56,16 @@ pub fn main() {
 }
 ```
 
-The token is a service key, a private app token or an OAuth access token. This package does not get
-or refresh OAuth tokens.
+### Get a token
+
+Use a HubSpot [service key](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys).
+It belongs to the HubSpot account, not to a person. A private app token or an OAuth access token also
+works, but this package does not get or refresh OAuth tokens.
+
+Give the key the `crm.objects.<object>.read` scope for each object that you want to pull, such as
+`crm.objects.contacts.read`, and `crm.objects.custom.read` for custom objects. The
+`crm.schemas.<object>.read` scopes are not enough, because HubSpot does not accept them for
+association labels. Add the write scopes only for a program that changes records.
 
 ## Typed use
 
