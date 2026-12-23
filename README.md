@@ -61,9 +61,10 @@ or refresh OAuth tokens.
 
 ## Typed use
 
-1. Build the command:
+1. Build the command, in a clone of this repository:
 
    ```
+   blood pkg fetch
    blood build cli -o bin/hubspot
    ```
 
@@ -147,7 +148,9 @@ files, so CI can use it without a token.
 ## Development
 
 ```
+blood pkg fetch
 blood check
 blood test
+blood build cli -o bin/hubspot
 bin/hubspot check --offline --definition example/portal.json --out example/portal
 ```
