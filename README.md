@@ -11,9 +11,9 @@ The SDK uses version `2026-09` of the HubSpot API.
 
 ## Status
 
-The tests use a simulated HubSpot. `pull`, `generate`, `check`, reads and searches also ran against one
-real portal, through a local relay. These have not run against a real portal yet: writes, and a direct
-connection with Blood's own TLS.
+The tests use a simulated HubSpot. `pull`, `generate`, `check`, reads, searches, writes and links also
+ran against one real portal, through a local relay. These have not run against a real portal yet:
+creating or upserting records in a batch, and a direct connection with Blood's own TLS.
 
 Blood is early pre-alpha, and its authors say not to use its TLS in production. Use a test portal, not
 production data.
@@ -109,6 +109,9 @@ for deal in page.records {
 ```
 
 [`example/app/main.blood`](example/app/main.blood) has more.
+
+Blood can't always infer the object for a list that you write in the call. Name it then:
+`hubspot.archive_many<portal.Contact>([id])`.
 
 ### What the compiler finds
 
