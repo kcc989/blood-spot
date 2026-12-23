@@ -11,9 +11,9 @@ The SDK uses version `2026-09` of the HubSpot API.
 
 ## Status
 
-The tests use a simulated HubSpot. `pull`, `generate`, `check`, reads, searches, writes and links also
-ran against one real portal, through a local relay. These have not run against a real portal yet:
-creating or upserting records in a batch, and a direct connection with Blood's own TLS.
+The automated tests use a simulated HubSpot. `pull`, `generate`, `check`, reads, searches, writes, links
+and batches also ran against one real portal, through a local relay. A separate workflow connects to
+HubSpot directly with Blood's own TLS, but only as far as HubSpot's answer to a token that is not valid.
 
 Blood is early pre-alpha, and its authors say not to use its TLS in production. Use a test portal, not
 production data.
