@@ -131,10 +131,14 @@ fn fetch<T: std.Json>(path: str) -> Result<T, hubspot.Error> needs { hubspot.Api
     .Ok(hubspot.decode<T>(body)?)
 }
 
-/// Why HubSpot refused a part, without the parts of the answer that differ each time.
+/// Why HubSpot refused a part, without the correlation ID, which differs each time.
 fn why(e: hubspot.Error) -> str {
     match e {
-        .Api { error } => "HubSpot answered ${error.status} (${error.category})",
+        .Api { error } => {
+            let steady = error.clone()
+            steady.correlation_id = ""
+            hubspot.Error.Api { error: steady }.describe()
+        }
         _ => e.describe(),
     }
 }

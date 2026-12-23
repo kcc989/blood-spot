@@ -23,7 +23,10 @@ fn answer(path: str, stage: str, down: bool) -> str fails { hubspot.Error } {
         "/crm/pipelines/2026-09/deals" => r#"{"results":[{"id":"p2","label":"Late","displayOrder":1,"stages":[]},{"id":"p1","label":"Main","displayOrder":0,"stages":[{"id":"gone","label":"Gone","archived":true},{"id":"STAGE","label":"Won"}]}]}"#.replace("STAGE", stage),
         "/crm/associations/2026-09/deals/contacts/labels" => r#"{"results":[{"category":"HUBSPOT_DEFINED","typeId":3,"label":null}]}"#,
         "/crm/associations/2026-09/contacts/2-9/labels" => fail refuse(403, "MISSING_SCOPES"),
-        "/crm/properties/2026-09/leads" => fail refuse(403, "MISSING_SCOPES"),
+        "/crm/properties/2026-09/leads" => fail hubspot.Error.Api {
+            // HubSpot gives no category here, so the message is the only reason.
+            error: hubspot.ApiError { status: 403, message: "requires one of [leads-read]", correlation_id: "changes each time" }
+        }
         _ => fail refuse(400, "VALIDATION_ERROR"),
     }
 }
@@ -41,7 +44,7 @@ test "a pull reads objects, pipelines and associations" {
         assert def.objects[2].pipelines[0].stages.len() == 1
         assert def.labels.len() == 1
         assert def.labels[0].label == .None
-        assert def.skipped.any({ s => s.what == "object leads" && s.reason == "HubSpot answered 403 (MISSING_SCOPES)" })
+        assert def.skipped.any({ s => s.what == "object leads" && s.reason == "HubSpot answered 403: requires one of [leads-read]" })
         assert def.skipped.any({ s => s.what == "associations of contacts to 2-9" })
     }
 }
