@@ -1,0 +1,10 @@
+/// Uses the types that `hubspot generate` made from `example/portal.json`.
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "hubspot", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "portal", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,266 @@
+/// Reads the definition of a portal from HubSpot.
+namespace hubspot.cli
+
+/// The standard object types, by the name that HubSpot uses in URLs, with the singular name.
+/// HubSpot has no endpoint that lists them.
+priv const STANDARD: [(str, str); 34] = [
+    ("appointments", "appointment"),
+    ("calls", "call"),
+    ("carts", "cart"),
+    ("commerce_payments", "commerce_payment"),
+    ("communications", "communication"),
+    ("companies", "company"),
+    ("contacts", "contact"),
+    ("contracts", "contract"),
+    ("courses", "course"),
+    ("deals", "deal"),
+    ("discounts", "discount"),
+    ("emails", "email"),
+    ("feedback_submissions", "feedback_submission"),
+    ("fees", "fee"),
+    ("goal_targets", "goal_target"),
+    ("invoices", "invoice"),
+    ("leads", "lead"),
+    ("line_items", "line_item"),
+    ("listings", "listing"),
+    ("meetings", "meeting"),
+    ("notes", "note"),
+    ("orders", "order"),
+    ("partner_clients", "partner_client"),
+    ("partner_services", "partner_service"),
+    ("postal_mail", "postal_mail"),
+    ("products", "product"),
+    ("projects", "project"),
+    ("quotes", "quote"),
+    ("services", "service"),
+    ("subscriptions", "subscription"),
+    ("tasks", "task"),
+    ("taxes", "tax"),
+    ("tickets", "ticket"),
+    ("users", "user"),
+]
+
+@derive(std.Json)
+struct Listed<T> {
+    results: Vec<T>,
+}
+
+@derive(std.Json)
+struct WireSchema {
+    @std.Json(rename: "objectTypeId") object_type_id: str,
+    name: str,
+    labels: WireLabels = WireLabels {},
+}
+
+@derive(std.Json)
+struct WireLabels {
+    singular: Option<str> = .None,
+    plural: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct WireProperty {
+    name: str,
+    label: Option<str> = .None,
+    description: Option<str> = .None,
+    r#type: str,
+    @std.Json(rename: "fieldType") field_type: Option<str> = .None,
+    calculated: Option<bool> = .None,
+    @std.Json(rename: "hasUniqueValue") unique: Option<bool> = .None,
+    @std.Json(rename: "modificationMetadata") rules: Option<WireRules> = .None,
+    options: Option<Vec<WireOption>> = .None,
+}
+
+@derive(Copy, std.Json)
+struct WireRules {
+    @std.Json(rename: "readOnlyValue") read_only_value: Option<bool> = .None,
+}
+
+@derive(std.Json)
+struct WireOption {
+    value: str,
+    label: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct WirePipeline {
+    id: str,
+    label: str,
+    archived: Option<bool> = .None,
+    @std.Json(rename: "displayOrder") order: Option<i64> = .None,
+    stages: Vec<WireStage>,
+}
+
+@derive(std.Json)
+struct WireStage {
+    id: str,
+    label: str,
+    archived: Option<bool> = .None,
+    @std.Json(rename: "displayOrder") order: Option<i64> = .None,
+}
+
+@derive(std.Json)
+struct WireLabel {
+    category: str,
+    @std.Json(rename: "typeId") type_id: u64,
+    label: Option<str> = .None,
+}
+
+@derive(Copy, std.Json)
+struct WireAccount {
+    @std.Json(rename: "portalId") portal_id: u64,
+}
+
+fn url_part(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// Reads one part of the portal. `.Err` means that HubSpot refused only this part: the token has no
+/// scope for it, or the portal does not have it. Another failure stops the pull, so that a bad
+/// connection can't give half a portal.
+fn fetch<T: std.Json>(path: str) -> Result<T, hubspot.Error> needs { hubspot.Api } fails { hubspot.Error } {
+    let body = try { hubspot.Api.send(hubspot.Request.get(path))? } catch {
+        e => {
+            let status = e.status() ?? 0
+            if status == 400 || status == 403 || status == 404 { return .Err(e) }
+            fail e
+        }
+    }
+    .Ok(hubspot.decode<T>(body)?)
+}
+
+/// Why HubSpot refused a part, without the correlation ID, which differs each time.
+fn why(e: hubspot.Error) -> str {
+    match e {
+        .Api { error } => {
+            let steady = error.clone()
+            steady.correlation_id = ""
+            hubspot.Error.Api { error: steady }.describe()
+        }
+        _ => e.describe(),
+    }
+}
+
+fn to_property(w: WireProperty) -> hubspot.gen.PropertyDef {
+    let options: Vec<hubspot.gen.OptionDef> = []
+    if w.options is .Some(all) {
+        for o in all { options.push(hubspot.gen.OptionDef { value: o.value.clone(), label: (o.label ?? "").clone() }) }
+    }
+    let locked = match w.rules { .Some(r) => r.read_only_value ?? false, .None => false }
+    hubspot.gen.PropertyDef {
+        name: w.name.clone(),
+        label: (w.label ?? "").clone(),
+        description: (w.description ?? "").clone(),
+        data_type: w.r#type.clone(),
+        field_type: (w.field_type ?? "").clone(),
+        read_only: locked || (w.calculated ?? false),
+        unique: w.unique ?? false,
+        options,
+    }
+}
+
+fn to_pipelines(move found: Vec<WirePipeline>) -> Vec<hubspot.gen.PipelineDef> {
+    found.sort_by({ (a: WirePipeline, b: WirePipeline) -> std.Ordering => (a.order ?? 0).cmp(b.order ?? 0) })
+    let out: Vec<hubspot.gen.PipelineDef> = []
+    for p in found {
+        if p.archived ?? false { continue }
+        let all: Vec<(i64, str, str)> = []
+        for s in p.stages {
+            if !(s.archived ?? false) { all.push((s.order ?? 0, s.id.clone(), s.label.clone())) }
+        }
+        all.sort_by({ (a: (i64, str, str), b: (i64, str, str)) -> std.Ordering => a.0.cmp(b.0) })
+        let stages: Vec<hubspot.gen.StageDef> = []
+        for s in all { stages.push(hubspot.gen.StageDef { id: s.1.clone(), label: s.2.clone() }) }
+        out.push(hubspot.gen.PipelineDef { id: p.id.clone(), label: p.label.clone(), stages })
+    }
+    out
+}
+
+/// An object type to look for: its name in a URL, its singular name and its label.
+struct Wanted {
+    object_type: str,
+    name: str,
+    label: str,
+}
+
+fn wanted(only: Vec<str>, mut skipped: Vec<hubspot.gen.Skipped>) -> Vec<Wanted> needs { hubspot.Api } fails { hubspot.Error } {
+    let out: Vec<Wanted> = []
+    for s in STANDARD { out.push(Wanted { object_type: s.0.clone(), name: s.1.clone(), label: s.0.clone() }) }
+    let custom = match fetch<Listed<WireSchema>>("/crm-object-schemas/${hubspot.API_VERSION}/schemas")? {
+        .Ok(found) => found.results,
+        .Err(e) => {
+            skipped.push(hubspot.gen.Skipped { what: "custom objects", reason: why(e) })
+            []
+        }
+    }
+    for s in custom {
+        out.push(Wanted {
+            object_type: s.object_type_id.clone(),
+            name: s.name.clone(),
+            label: (s.labels.plural ?? s.name).clone(),
+        })
+    }
+    if only.len() == 0 { return out }
+    out.filter({ w => only.contains(w.object_type) || only.contains(w.name) })
+}
+
+/// Reads the whole portal, or only the objects in `only`. An object matches by its name in a URL,
+/// its ID or its singular name. Reports progress on standard error.
+pub fn pull(only: Vec<str>) -> hubspot.gen.Definition needs { hubspot.Api, std.sys.Stdio } fails { hubspot.Error } {
+    let skipped: Vec<hubspot.gen.Skipped> = []
+    let version = hubspot.API_VERSION
+    let portal_id: Option<u64> = match fetch<WireAccount>("/account-info/$version/details")? {
+        .Ok(account) => .Some(account.portal_id),
+        .Err(_) => .None,
+    }
+    let objects: Vec<hubspot.gen.ObjectDef> = []
+    for w in wanted(only, mut skipped)? {
+        let path = url_part(w.object_type)
+        std.sys.Stdio.eprintln("reading ${w.name}")
+        let found = match fetch<Listed<WireProperty>>("/crm/properties/$version/$path")? {
+            .Ok(listed) => listed.results,
+            .Err(e) => {
+                skipped.push(hubspot.gen.Skipped { what: "object ${w.object_type}", reason: why(e) })
+                continue
+            }
+        }
+        let properties: Vec<hubspot.gen.PropertyDef> = []
+        for p in found { properties.push(to_property(p)) }
+        let pipelines = match fetch<Listed<WirePipeline>>("/crm/pipelines/$version/$path")? {
+            .Ok(listed) => to_pipelines(listed.results),
+            .Err(e) => {
+                // Most object types have no pipelines, and HubSpot can answer those with an error.
+                if e.status() == .Some(403) {
+                    skipped.push(hubspot.gen.Skipped { what: "pipelines of ${w.object_type}", reason: why(e) })
+                }
+                []
+            }
+        }
+        objects.push(hubspot.gen.ObjectDef { object_type: w.object_type.clone(), name: w.name.clone(), label: w.label.clone(), properties, pipelines })
+    }
+    let labels: Vec<hubspot.gen.LabelDef> = []
+    for a in objects {
+        std.sys.Stdio.eprintln("reading associations of ${a.name}")
+        for b in objects {
+            let path = "/crm/associations/$version/${url_part(a.object_type)}/${url_part(b.object_type)}/labels"
+            let found = match fetch<Listed<WireLabel>>(path)? {
+                .Ok(listed) => listed.results,
+                .Err(e) => {
+                    // HubSpot answers 400 or 404 for two types that can't be linked.
+                    if e.status() == .Some(403) {
+                        skipped.push(hubspot.gen.Skipped { what: "associations of ${a.object_type} to ${b.object_type}", reason: why(e) })
+                    }
+                    []
+                }
+            }
+            for l in found {
+                labels.push(hubspot.gen.LabelDef { from: a.object_type.clone(), to: b.object_type.clone(), category: l.category.clone(), type_id: l.type_id, label: l.label.clone() })
+            }
+        }
+    }
+    let def = hubspot.gen.Definition { format: hubspot.gen.FORMAT, api_version: version.clone(), portal_id, only: only.clone(), objects, labels, skipped }
+    def.sort()
+    def
+}

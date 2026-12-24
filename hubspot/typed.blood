@@ -1,0 +1,279 @@
+/// CRM calls checked against generated types. `hubspot generate` writes one type for each object
+/// of a portal, with its properties as [[Prop]] values and its association labels as [[Label]]s.
+namespace hubspot
+
+/// An object type of a portal. The generated types implement this.
+pub trait Object {
+    /// HubSpot's name or ID for the object type.
+    fn object_type() -> str
+    /// The name of every property that the portal definition has.
+    fn property_names() -> Vec<str>
+}
+
+/// Marks a property that code can change.
+@derive(Copy)
+pub struct Writable {}
+
+/// Marks a property that only HubSpot can change.
+@derive(Copy)
+pub struct ReadOnly {}
+
+/// Property `name` of object `O`, which holds a `T`. `M` is [[Writable]] or [[ReadOnly]].
+pub struct Prop<O, T, M> {
+    pub name: str,
+}
+
+/// A label for links from an `A` to a `B`.
+pub struct Label<A, B> {
+    pub category: str,
+    pub type_id: u64,
+}
+
+/// The ID of an `O`.
+@derive(Eq, Show)
+pub struct Id<O> {
+    pub text: str,
+}
+
+/// Which properties to read.
+pub struct Select<O> {
+    pub names: Vec<str>,
+}
+
+/// Only the properties that HubSpot always sends. Add more with [[Select.with]].
+pub fn Select.none<O>() -> Select<O> { Select<O> { names: [] } }
+
+/// Every property in the portal definition.
+pub fn Select.all<O: Object>() -> Select<O> { Select<O> { names: O.property_names() } }
+
+pub fn Select.with<O, T, M>(move s: Select<O>, p: Prop<O, T, M>) -> Select<O> {
+    s.names.push(p.name.clone())
+    s
+}
+
+/// One record of type `O`.
+pub struct Record<O> {
+    pub raw: hubspot.raw.Record,
+}
+
+pub fn Record.id<O>(r: Record<O>) -> Id<O> { Id<O> { text: r.raw.id.clone() } }
+
+/// The value of `p`, or `.None` if it is empty. Fails if the request did not ask for `p`.
+pub fn Record.get<O, T: Value, M>(r: Record<O>, p: Prop<O, T, M>) -> Option<T> fails { Error } {
+    let .Some(found) = r.raw.properties.lookup(p.name) else { fail Error.NotRequested { property: p.name.clone() } }
+    match found {
+        .Some(text) if text.len() > 0 => try { .Some(T.from_text(text)?) } catch {
+            std.Malformed { .. } => fail Error.BadValue { property: p.name.clone() }
+        }
+        _ => .None
+    }
+}
+
+/// The value of `p` as HubSpot sent it, such as a number with all its digits.
+pub fn Record.get_text<O, T, M>(r: Record<O>, p: Prop<O, T, M>) -> Option<str> fails { Error } {
+    let .Some(found) = r.raw.properties.lookup(p.name) else { fail Error.NotRequested { property: p.name.clone() } }
+    match found {
+        .Some(text) if text.len() > 0 => .Some(text.clone())
+        _ => .None
+    }
+}
+
+/// New property values for an `O`.
+pub struct Values<O> {
+    pub properties: Map<str, str>,
+}
+
+pub fn Values.new<O>() -> Values<O> { Values<O> { properties: Map.new() } }
+
+pub fn Values.set<O, T: Value>(mut v: Values<O>, p: Prop<O, T, Writable>, value: T) {
+    v.properties.insert(p.name.clone(), T.to_text(value))
+}
+
+/// Empties the property.
+pub fn Values.clear<O, T>(mut v: Values<O>, p: Prop<O, T, Writable>) {
+    v.properties.insert(p.name.clone(), "")
+}
+
+/// A record to create, with the links that it starts with.
+pub struct Draft<O> {
+    pub values: Values<O>,
+    pub links: Vec<hubspot.raw.DraftLink>,
+}
+
+pub fn Draft.new<O>() -> Draft<O> { Draft<O> { values: Values.new<O>(), links: [] } }
+
+pub fn Draft.set<O, T: Value>(mut d: Draft<O>, p: Prop<O, T, Writable>, value: T) { d.values.set(p, value) }
+
+pub fn Draft.link<O, B>(mut d: Draft<O>, to: Id<B>, label: Label<O, B>) {
+    d.links.push(hubspot.raw.DraftLink { to: to.text.clone(), labels: [label.to_ref()] })
+}
+
+pub fn Label.to_ref<A, B>(l: Label<A, B>) -> hubspot.raw.LabelRef {
+    hubspot.raw.LabelRef { category: l.category.clone(), type_id: l.type_id }
+}
+
+/// Some records, and where the next ones start.
+pub struct Page<O> {
+    pub records: Vec<Record<O>>,
+    pub next: Option<str>,
+    /// How many records match a search. `.None` for a plain list.
+    pub total: Option<u64>,
+}
+
+/// The records that HubSpot accepted, and its reasons for the ones that it refused.
+pub struct Batch<O> {
+    pub records: Vec<Record<O>>,
+    pub errors: Vec<hubspot.raw.BatchError>,
+}
+
+/// The longest property list, in bytes, to put in a URL. A longer one goes in a request body.
+priv const MAX_URL_NAMES: u64 = 4_000
+
+priv fn fits_url(names: Vec<str>) -> bool {
+    let n: u64 = 0
+    for name in names { n += name.len() + 3 }
+    n <= MAX_URL_NAMES
+}
+
+priv fn wrap<O>(move raws: Vec<hubspot.raw.Record>) -> Vec<Record<O>> {
+    let out: Vec<Record<O>> = []
+    for raw in move raws { out.push(Record<O> { raw }) }
+    out
+}
+
+priv fn wrap_batch<O>(move b: hubspot.raw.Batch) -> Batch<O> {
+    let hubspot.raw.Batch { records, errors } = move b
+    Batch<O> { records: wrap<O>(records), errors }
+}
+
+priv fn wrap_page<O>(move p: hubspot.raw.Page) -> Page<O> {
+    let hubspot.raw.Page { records, next, total } = move p
+    Page<O> { records: wrap<O>(records), next, total }
+}
+
+priv fn get_any<O: Object>(id: str, select: Select<O>, id_property: Option<str>) -> Record<O> needs { Api } fails { Error } {
+    if fits_url(select.names) {
+        return Record<O> { raw: hubspot.raw.get(O.object_type(), id, select.names, id_property)? }
+    }
+    let found = hubspot.raw.batch_read(O.object_type(), [id.clone()], select.names, id_property)?
+    if found.records.len() == 0 {
+        let why = if found.errors.len() > 0 { found.errors[0].message.clone() } else { "no such record" }
+        fail Error.Api { error: ApiError { status: 404, category: "OBJECT_NOT_FOUND", message: why } }
+    }
+    Record<O> { raw: found.records.pop() ?? hubspot.raw.Record { id: "", properties: Map.new() } }
+}
+
+/// Reads one record.
+pub fn get<O: Object>(id: Id<O>, select: Select<O>) -> Record<O> needs { Api } fails { Error } {
+    get_any<O>(id.text, select, .None)?
+}
+
+/// Reads the record whose unique property `p` holds `value`, such as a contact by email.
+pub fn get_by<O: Object, T: Value, M>(p: Prop<O, T, M>, value: T, select: Select<O>) -> Record<O> needs { Api } fails { Error } {
+    get_any<O>(T.to_text(value), select, .Some(p.name.clone()))?
+}
+
+/// Reads many records by ID. The result can be in a different order.
+pub fn get_many<O: Object>(ids: Vec<Id<O>>, select: Select<O>) -> Batch<O> needs { Api } fails { Error } {
+    let texts: Vec<str> = []
+    for id in ids { texts.push(id.text.clone()) }
+    wrap_batch<O>(hubspot.raw.batch_read(O.object_type(), texts, select.names)?)
+}
+
+/// Reads one page of records. `limit` is at most 100. Pass the page's `next` as `after` to go on.
+pub fn list<O: Object>(select: Select<O>, limit: u64 = 100, after: Option<str> = .None) -> Page<O> needs { Api } fails { Error } {
+    if fits_url(select.names) {
+        return wrap_page<O>(hubspot.raw.list(O.object_type(), select.names, limit, after)?)
+    }
+    let hubspot.raw.Page { records: found, next, total } = hubspot.raw.list(O.object_type(), [], limit, after)?
+    let ids: Vec<str> = []
+    for r in found { ids.push(r.id.clone()) }
+    let hubspot.raw.Batch { records, .. } = hubspot.raw.batch_read(O.object_type(), ids, select.names)?
+    Page<O> { records: wrap<O>(records), next, total }
+}
+
+/// Creates one record. The result holds the properties that `draft` set.
+pub fn create<O: Object>(draft: Draft<O>) -> Record<O> needs { Api } fails { Error } {
+    Record<O> { raw: hubspot.raw.create(O.object_type(), raw_draft<O>(draft))? }
+}
+
+priv fn raw_draft<O>(draft: Draft<O>) -> hubspot.raw.Draft {
+    hubspot.raw.Draft { properties: draft.values.properties.clone(), links: draft.links.clone() }
+}
+
+/// Creates up to 100 records.
+pub fn create_many<O: Object>(drafts: Vec<Draft<O>>) -> Batch<O> needs { Api } fails { Error } {
+    let raws: Vec<hubspot.raw.Draft> = []
+    for d in drafts { raws.push(raw_draft<O>(d)) }
+    wrap_batch<O>(hubspot.raw.batch_create(O.object_type(), raws)?)
+}
+
+/// Changes one record. The result holds the properties that `values` set.
+pub fn update<O: Object>(id: Id<O>, values: Values<O>) -> Record<O> needs { Api } fails { Error } {
+    let change = hubspot.raw.Change { id: id.text.clone(), properties: values.properties.clone() }
+    Record<O> { raw: hubspot.raw.update(O.object_type(), change)? }
+}
+
+/// Changes up to 100 records.
+pub fn update_many<O: Object>(changes: Vec<(Id<O>, Values<O>)>) -> Batch<O> needs { Api } fails { Error } {
+    let raws: Vec<hubspot.raw.Change> = []
+    for c in changes { raws.push(hubspot.raw.Change { id: c.0.text.clone(), properties: c.1.properties.clone() }) }
+    wrap_batch<O>(hubspot.raw.batch_update(O.object_type(), raws)?)
+}
+
+/// Changes up to 100 records that it finds by the unique property `key`, and creates the ones
+/// that don't exist. Each item is a value of `key` and the new values.
+pub fn upsert_many<O: Object, T: Value>(key: Prop<O, T, Writable>, items: Vec<(T, Values<O>)>) -> Batch<O> needs { Api } fails { Error } {
+    let raws: Vec<hubspot.raw.Change> = []
+    for c in items { raws.push(hubspot.raw.Change { id: T.to_text(c.0), properties: c.1.properties.clone() }) }
+    wrap_batch<O>(hubspot.raw.batch_upsert(O.object_type(), raws, key.name)?)
+}
+
+/// Moves one record to the recycling bin.
+pub fn archive<O: Object>(id: Id<O>) needs { Api } fails { Error } {
+    hubspot.raw.archive(O.object_type(), id.text)?
+}
+
+/// Moves up to 100 records to the recycling bin.
+pub fn archive_many<O: Object>(ids: Vec<Id<O>>) needs { Api } fails { Error } {
+    let texts: Vec<str> = []
+    for id in ids { texts.push(id.text.clone()) }
+    hubspot.raw.batch_archive(O.object_type(), texts)?
+}
+
+/// Links two records.
+pub fn link<A: Object, B: Object>(from: Id<A>, to: Id<B>, label: Label<A, B>) needs { Api } fails { Error } {
+    hubspot.raw.link(A.object_type(), from.text, B.object_type(), to.text, [label.to_ref()])?
+}
+
+/// Removes the link between two records, with all its labels.
+pub fn unlink<A: Object, B: Object>(from: Id<A>, to: Id<B>) needs { Api } fails { Error } {
+    hubspot.raw.unlink(A.object_type(), from.text, B.object_type(), to.text)?
+}
+
+/// Removes one label from the link between two records.
+pub fn unlink_label<A: Object, B: Object>(from: Id<A>, to: Id<B>, label: Label<A, B>) needs { Api } fails { Error } {
+    hubspot.raw.unlink_labels(A.object_type(), from.text, B.object_type(), to.text, [label.to_ref()])?
+}
+
+/// A `B` that is linked to an `A`.
+pub struct Link<A, B> {
+    pub to: Id<B>,
+    pub labels: Vec<hubspot.raw.LinkLabel>,
+}
+
+pub fn Link.has<A, B>(l: Link<A, B>, label: Label<A, B>) -> bool {
+    l.labels.any({ x => x.type_id == label.type_id && x.category == label.category })
+}
+
+/// Every `B` that is linked to `from`.
+pub fn links<A: Object, B: Object>(from: Id<A>) -> Vec<Link<A, B>> needs { Api } fails { Error } {
+    let out: Vec<Link<A, B>> = []
+    let after: Option<str> = .None
+    loop {
+        let hubspot.raw.LinkPage { links: found, next } = hubspot.raw.links(A.object_type(), from.text, B.object_type(), 500, after)?
+        for l in found { out.push(Link<A, B> { to: Id<B> { text: l.to.clone() }, labels: l.labels.clone() }) }
+        if next is .None { return out }
+        after = next
+    }
+}

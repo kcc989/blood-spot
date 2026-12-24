@@ -1,0 +1,83 @@
+/// The files that the command reads and writes.
+namespace hubspot.cli
+
+fn io_stop(verb: str, path: str, e: std.sys.IoError) -> Stop { Stop { text: "can't $verb $path: ${e.kind.message()}" } }
+
+fn read_file(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail Stop { text: "can't read $path: it is not UTF-8 text" },
+        e => fail io_stop("read", path, e),
+    }
+}
+
+fn write_file(path: str, text: str) needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.write_atomic(path, text)? } catch { e => fail io_stop("write", path, e) }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.exists(path)? } catch { e => fail io_stop("read", path, e) }
+}
+
+fn read_definition(path: str) -> hubspot.gen.Definition needs { std.sys.Fs } fails { Stop } {
+    if !exists(path)? { fail Stop { text: "$path does not exist; run `hubspot pull` first" } }
+    let text = read_file(path)?
+    try { hubspot.gen.Definition.parse(text)? } catch { e => fail Stop { text: "can't use $path: ${e.describe()}" } }
+}
+
+/// The package name for the folder `out`, which is the last part of its path.
+fn package_name(out: str) -> str fails { Stop } {
+    let name = ""
+    for part in out.split("/") {
+        if part.len() > 0 { name = part.clone() }
+    }
+    if !hubspot.gen.is_namespace(name) {
+        fail Stop { text: "the folder name `$name` can't be a Blood package name; use lowercase letters, digits and `_`" }
+    }
+    name
+}
+
+/// The generated files in the folder `out`, by name.
+fn generated_files(out: str) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let found: Vec<str> = []
+    if !exists(out)? { return found }
+    let entries = try { std.sys.Fs.list(out)? } catch { e => fail io_stop("read", out, e) }
+    for entry in entries {
+        if entry.kind is .File && entry.name.ends_with(".blood") && read_file("$out/${entry.name}")?.starts_with(hubspot.gen.HEADER) {
+            found.push(entry.name.clone())
+        }
+    }
+    found
+}
+
+/// Writes the package, and deletes the generated files of objects that are gone. Returns what it
+/// deleted. It does not touch a file that it did not generate.
+fn write_package(out: str, name: str, files: Vec<hubspot.gen.File>) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let ours = generated_files(out)?
+    for f in files {
+        let path = "$out/${f.path}"
+        if !ours.contains(f.path) && exists(path)? { fail Stop { text: "$path is not a generated file; move it to another folder" } }
+    }
+    try { std.sys.Fs.make_dir_all(out)? } catch { e => fail io_stop("make", out, e) }
+    for f in files { write_file("$out/${f.path}", f.text)? }
+    if !exists("$out/package.blood")? { write_file("$out/package.blood", hubspot.gen.manifest(name))? }
+    let removed: Vec<str> = []
+    for path in ours {
+        if files.any({ f => f.path == path }) { continue }
+        try { std.sys.Fs.remove("$out/$path")? } catch { e => fail io_stop("delete", "$out/$path", e) }
+        removed.push("$out/$path")
+    }
+    removed
+}
+
+/// The files in `out` that are missing, different or left over.
+fn stale_files(out: str, files: Vec<hubspot.gen.File>) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let stale: Vec<str> = []
+    for f in files {
+        let path = "$out/${f.path}"
+        if !exists(path)? || read_file(path)? != f.text { stale.push(path) }
+    }
+    for path in generated_files(out)? {
+        if !files.any({ f => f.path == path }) { stale.push("$out/$path") }
+    }
+    stale
+}

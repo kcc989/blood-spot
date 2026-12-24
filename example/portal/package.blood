@@ -1,0 +1,11 @@
+/// Types for the objects in a HubSpot portal. `hubspot generate` writes the other files.
+Package {
+    name: "portal"
+    version: "0.1.0"
+    deps: [
+        Dep {
+            name: "hubspot"
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+        }
+    ]
+}

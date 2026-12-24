@@ -1,0 +1,5 @@
+/// Turns a HubSpot portal definition into Blood types. This package does no input or output.
+Package {
+    name: "hubspot.gen"
+    version: "0.1.0"
+}

@@ -1,0 +1,42 @@
+namespace app
+
+fn stub(status: u16, body: str) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status, body: std.bytes.of_str(body) })
+}
+
+
+test "a search uses the portal's own names" {
+    provide {
+        http.Client.Stub(stub(200, r#"{"total":1,"results":[{"id":"1","properties":{"dealname":"Zoo","amount":"25000"}}]}"#)),
+        std.sys.Clock.Fixed,
+        hubspot.Api.Live(hubspot.Config { token: "t" }),
+    } {
+        assert big_wins(10_000.0)? == ["Zoo: 25000.0"]
+    }
+}
+
+test "a new contact" {
+    provide {
+        http.Client.Stub(stub(201, r#"{"id":"77","properties":{}}"#)),
+        std.sys.Clock.Fixed,
+        hubspot.Api.Live(hubspot.Config { token: "t" }),
+    } {
+        assert add_lead("ada@example.com", portal.Company.id("5"))? == portal.Contact.id("77")
+    }
+}
+
+test "every generated value reads back" {
+    assert hubspot.Value.from_text<portal.ContactLifecyclestage>("48291")? == .ChurnedForGood1
+    assert hubspot.Value.to_text(portal.ContactLifecyclestage.ChurnedForGood1) == "48291"
+    assert hubspot.Value.from_text<portal.ContactLifecyclestage>("made_later")? == .Unlisted("made_later")
+    let both: Vec<portal.ContactInterests> = [.Dogs, .Cafu00e9]
+    assert hubspot.Value.to_text(both) == "Dogs;Café"
+    assert portal.Contact.type_().name == "type"
+}
+
+test "choices compare and show by the value that HubSpot stores" {
+    let known: portal.ContactLifecyclestage = hubspot.Value.from_text("made_later")?
+    assert known == .Unlisted("made_later")
+    assert known != .Unlisted("other")
+    assert "$known" == "made_later"
+}

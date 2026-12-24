@@ -1,0 +1,425 @@
+/// CRM calls that name object types and properties with text. They need no portal definition.
+/// An object type is a name such as `contacts`, or the ID of a custom object such as `2-123`.
+namespace hubspot.raw
+
+/// The most records that HubSpot takes in one batch call.
+pub const MAX_BATCH: u64 = 100
+
+/// One CRM record.
+@derive(std.Json, Eq, Show)
+pub struct Record {
+    pub id: str,
+    /// `.None` is a property with no value. A property that is not here was not requested.
+    pub properties: Map<str, Option<str>>,
+    @std.Json(rename: "createdAt") pub created_at: str = "",
+    @std.Json(rename: "updatedAt") pub updated_at: str = "",
+    pub archived: bool = false,
+}
+
+/// Some records, and where the next ones start.
+pub struct Page {
+    pub records: Vec<Record>,
+    /// Pass this as `after` to read the next page. `.None` means that this is the last page.
+    pub next: Option<str> = .None,
+    /// How many records match a search. `.None` for a plain list.
+    pub total: Option<u64> = .None,
+}
+
+/// The kind of link between two records.
+@derive(std.Json, Eq, Show)
+pub struct LabelRef {
+    @std.Json(rename: "associationCategory") pub category: str,
+    @std.Json(rename: "associationTypeId") pub type_id: u64,
+}
+
+/// A record to create.
+pub struct Draft {
+    pub properties: Map<str, str>,
+    pub links: Vec<DraftLink> = [],
+}
+
+/// A link that a new record starts with.
+pub struct DraftLink {
+    pub to: str,
+    pub labels: Vec<LabelRef>,
+}
+
+/// New values for the record with this `id`.
+pub struct Change {
+    pub id: str,
+    pub properties: Map<str, str>,
+}
+
+/// One part of a batch that HubSpot refused.
+@derive(std.Json, Eq, Show)
+pub struct BatchError {
+    pub category: str = "",
+    pub message: str = "",
+    pub context: Map<str, Vec<str>> = Map.new(),
+}
+
+/// The result of a batch. HubSpot can accept some records and refuse others, so look at `errors`.
+pub struct Batch {
+    pub records: Vec<Record>,
+    pub errors: Vec<BatchError>,
+}
+
+/// One condition of a search.
+@derive(Eq, Show)
+pub struct Filter {
+    pub property: str,
+    /// HubSpot's name for the comparison, such as `EQ`.
+    pub operator: str,
+    pub value: Option<str> = .None,
+    /// The upper end for `BETWEEN`.
+    pub high: Option<str> = .None,
+    /// The choices for `IN` and `NOT_IN`.
+    pub values: Vec<str> = [],
+}
+
+pub struct Sort {
+    pub property: str,
+    pub descending: bool = false,
+}
+
+/// A search. A record matches when it passes every filter of at least one group.
+pub struct Search {
+    pub groups: Vec<Vec<Filter>> = [],
+    /// Text to look for in the object's searchable properties.
+    pub text: str = "",
+    pub properties: Vec<str> = [],
+    pub sort: Option<Sort> = .None,
+    pub limit: u64 = 100,
+    pub after: Option<str> = .None,
+}
+
+/// One label on an existing link.
+@derive(Eq, Show)
+pub struct LinkLabel {
+    pub category: str,
+    pub type_id: u64,
+    pub label: Option<str> = .None,
+}
+
+/// A linked record and the labels of the link.
+@derive(Eq, Show)
+pub struct Link {
+    pub to: str,
+    pub labels: Vec<LinkLabel>,
+}
+
+pub struct LinkPage {
+    pub links: Vec<Link>,
+    pub next: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct NextPage { after: str }
+
+@derive(std.Json)
+priv struct Paging { next: Option<NextPage> = .None }
+
+@derive(std.Json)
+priv struct Listing {
+    results: Vec<Record>,
+    paging: Option<Paging> = .None,
+    total: Option<u64> = .None,
+    errors: Vec<BatchError> = [],
+}
+
+priv fn next_of(paging: Option<Paging>) -> Option<str> {
+    match paging {
+        .Some(p) => match p.next { .Some(n) => .Some(n.after.clone()), .None => .None }
+        .None => .None
+    }
+}
+
+priv fn objects(object: str) -> str { "/crm/objects/${hubspot.API_VERSION}/${escape(object)}" }
+
+priv fn escape(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+priv fn id_query(id_property: Option<str>, lead: str) -> str {
+    match id_property { .Some(p) => "${lead}idProperty=${escape(p)}", .None => "" }
+}
+
+/// Marks each requested property that HubSpot left out as empty.
+priv fn fill(mut r: Record, properties: Vec<str>) {
+    for p in properties {
+        if !r.properties.contains(p) { r.properties.insert(p.clone(), .None) }
+    }
+}
+
+priv fn json(v: std.json.Value) -> str { v.encode() }
+
+priv fn array(move xs: Vec<std.json.Value>) -> std.json.Value { std.json.Value.List(xs.items) }
+
+priv fn text(s: str) -> std.json.Value { std.json.Value.Str(s.clone()) }
+
+priv fn texts(xs: Vec<str>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for x in xs { items.push(text(x)) }
+    array(items)
+}
+
+priv fn members(properties: Map<str, str>) -> std.json.Value {
+    let o = std.json.object()
+    for name in properties.keys_view() { o.push(name, text(properties.lookup(name) ?? "")) }
+    o.finish()
+}
+
+priv fn label_values(labels: Vec<LabelRef>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for l in labels {
+        let o = std.json.object()
+        o.push("associationCategory", text(l.category))
+        o.push("associationTypeId", std.json.Value.from_u64(l.type_id))
+        items.push(o.finish())
+    }
+    array(items)
+}
+
+priv fn id_object(id: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", text(id))
+    o.finish()
+}
+
+priv fn draft_value(d: Draft) -> std.json.Value {
+    let o = std.json.object()
+    o.push("properties", members(d.properties))
+    let links: Vec<std.json.Value> = []
+    for l in d.links {
+        let link = std.json.object()
+        link.push("to", id_object(l.to))
+        link.push("types", label_values(l.labels))
+        links.push(link.finish())
+    }
+    o.push("associations", array(links))
+    o.finish()
+}
+
+priv fn inputs(move items: Vec<std.json.Value>) -> str {
+    let o = std.json.object()
+    o.push("inputs", array(items))
+    json(o.finish())
+}
+
+priv fn check_batch(n: u64) fails { hubspot.Error } {
+    if n > MAX_BATCH {
+        fail hubspot.Error.Usage { detail: "a batch write takes at most $MAX_BATCH records, not $n; send several batches" }
+    }
+}
+
+/// Reads one record. With `id_property`, `id` is a value of that unique property.
+pub fn get(object: str, id: str, properties: Vec<str>, id_property: Option<str> = .None) -> Record needs { hubspot.Api } fails { hubspot.Error } {
+    let path = "${objects(object)}/${escape(id)}?properties=${escape(std.text.join(properties, ","))}${id_query(id_property, "&")}"
+    let r = hubspot.decode<Record>(hubspot.Api.send(hubspot.Request.get(path))?)?
+    fill(mut r, properties)
+    r
+}
+
+/// Reads one page of records. `limit` is at most 100.
+pub fn list(object: str, properties: Vec<str>, limit: u64 = 100, after: Option<str> = .None) -> Page needs { hubspot.Api } fails { hubspot.Error } {
+    let path = "${objects(object)}?limit=$limit&properties=${escape(std.text.join(properties, ","))}"
+    if after is .Some(a) { path.push("&after=${escape(a)}") }
+    page(hubspot.Api.send(hubspot.Request.get(path))?, properties)?
+}
+
+priv fn page(body: str, properties: Vec<str>) -> Page fails { hubspot.Error } {
+    let Listing { results, paging, total, .. } = hubspot.decode<Listing>(body)?
+    for r in mut results { fill(mut r, properties) }
+    Page { records: results, next: next_of(paging), total }
+}
+
+/// Creates one record.
+pub fn create(object: str, draft: Draft) -> Record needs { hubspot.Api } fails { hubspot.Error } {
+    let r = hubspot.decode<Record>(hubspot.Api.send(hubspot.Request.post(objects(object), json(draft_value(draft))))?)?
+    fill(mut r, draft.properties.keys())
+    r
+}
+
+/// Changes one record. An empty value clears the property.
+pub fn update(object: str, change: Change, id_property: Option<str> = .None) -> Record needs { hubspot.Api } fails { hubspot.Error } {
+    let o = std.json.object()
+    o.push("properties", members(change.properties))
+    let path = "${objects(object)}/${escape(change.id)}${id_query(id_property, "?")}"
+    let r = hubspot.decode<Record>(hubspot.Api.send(hubspot.Request.write(.Patch, path, .Some(json(o.finish()))))?)?
+    fill(mut r, change.properties.keys())
+    r
+}
+
+/// Moves one record to the recycling bin.
+pub fn archive(object: str, id: str) needs { hubspot.Api } fails { hubspot.Error } {
+    let _ = hubspot.Api.send(hubspot.Request.write(.Delete, "${objects(object)}/${escape(id)}", .None))?
+}
+
+priv fn batch(body: str, properties: Vec<str>) -> Batch fails { hubspot.Error } {
+    let Listing { results, errors, .. } = hubspot.decode<Listing>(body)?
+    for r in mut results { fill(mut r, properties) }
+    Batch { records: results, errors }
+}
+
+/// Reads any number of records by ID, in as many requests as it takes.
+pub fn batch_read(object: str, ids: Vec<str>, properties: Vec<str>, id_property: Option<str> = .None) -> Batch needs { hubspot.Api } fails { hubspot.Error } {
+    let out = Batch { records: [], errors: [] }
+    let at: u64 = 0
+    while at < ids.len() {
+        let end = std.num.min(at + MAX_BATCH, ids.len())
+        let items: Vec<std.json.Value> = []
+        for i in at..end { items.push(id_object(ids[i])) }
+        let o = std.json.object()
+        if id_property is .Some(p) { o.push("idProperty", text(p)) }
+        o.push("inputs", array(items))
+        o.push("properties", texts(properties))
+        o.push("propertiesWithHistory", array([]))
+        let Batch { records, errors } = batch(hubspot.Api.send(hubspot.Request.query("${objects(object)}/batch/read", json(o.finish())))?, properties)?
+        out.records.append_move(records)
+        out.errors.append_move(errors)
+        at = end
+    }
+    out
+}
+
+/// Creates up to 100 records.
+pub fn batch_create(object: str, drafts: Vec<Draft>) -> Batch needs { hubspot.Api } fails { hubspot.Error } {
+    check_batch(drafts.len())?
+    let items: Vec<std.json.Value> = []
+    for d in drafts { items.push(draft_value(d)) }
+    batch(hubspot.Api.send(hubspot.Request.post("${objects(object)}/batch/create", inputs(items)))?, [])?
+}
+
+priv fn change_values(changes: Vec<Change>, id_property: Option<str>) -> Vec<std.json.Value> {
+    let items: Vec<std.json.Value> = []
+    for c in changes {
+        let o = std.json.object()
+        o.push("id", text(c.id))
+        if id_property is .Some(p) { o.push("idProperty", text(p)) }
+        o.push("properties", members(c.properties))
+        items.push(o.finish())
+    }
+    items
+}
+
+/// Changes up to 100 records.
+pub fn batch_update(object: str, changes: Vec<Change>, id_property: Option<str> = .None) -> Batch needs { hubspot.Api } fails { hubspot.Error } {
+    check_batch(changes.len())?
+    let body = inputs(change_values(changes, id_property))
+    batch(hubspot.Api.send(hubspot.Request { method: .Post, path: "${objects(object)}/batch/update", body: .Some(body), repeatable: true })?, [])?
+}
+
+/// Changes up to 100 records, and creates the ones that don't exist. `id_property` is the unique
+/// property that each `id` belongs to.
+pub fn batch_upsert(object: str, changes: Vec<Change>, id_property: str) -> Batch needs { hubspot.Api } fails { hubspot.Error } {
+    check_batch(changes.len())?
+    let body = inputs(change_values(changes, .Some(id_property.clone())))
+    batch(hubspot.Api.send(hubspot.Request { method: .Post, path: "${objects(object)}/batch/upsert", body: .Some(body), repeatable: true })?, [])?
+}
+
+/// Moves up to 100 records to the recycling bin.
+pub fn batch_archive(object: str, ids: Vec<str>) needs { hubspot.Api } fails { hubspot.Error } {
+    check_batch(ids.len())?
+    let items: Vec<std.json.Value> = []
+    for id in ids { items.push(id_object(id)) }
+    let _ = hubspot.Api.send(hubspot.Request { method: .Post, path: "${objects(object)}/batch/archive", body: .Some(inputs(items)), repeatable: true })?
+}
+
+priv fn search_body(q: Search) -> str {
+    let groups: Vec<std.json.Value> = []
+    for g in q.groups {
+        let filters: Vec<std.json.Value> = []
+        for f in g {
+            let o = std.json.object()
+            o.push("propertyName", text(f.property))
+            o.push("operator", text(f.operator))
+            if f.value is .Some(v) { o.push("value", text(v)) }
+            if f.high is .Some(v) { o.push("highValue", text(v)) }
+            if f.values.len() > 0 { o.push("values", texts(f.values)) }
+            filters.push(o.finish())
+        }
+        let o = std.json.object()
+        o.push("filters", array(filters))
+        groups.push(o.finish())
+    }
+    let sorts: Vec<std.json.Value> = []
+    if q.sort is .Some(s) {
+        let o = std.json.object()
+        o.push("propertyName", text(s.property))
+        o.push("direction", text(if s.descending { "DESCENDING" } else { "ASCENDING" }))
+        sorts.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("filterGroups", array(groups))
+    if q.text.len() > 0 { o.push("query", text(q.text)) }
+    o.push("properties", texts(q.properties))
+    o.push("sorts", array(sorts))
+    o.push("limit", std.json.Value.from_u64(q.limit))
+    o.push("after", text(match q.after { .Some(a) => a.clone(), .None => "0" }))
+    json(o.finish())
+}
+
+/// Runs one page of a search. New and changed records can take a moment to show up in searches.
+pub fn search(object: str, q: Search) -> Page needs { hubspot.Api } fails { hubspot.Error } {
+    page(hubspot.Api.send(hubspot.Request.query("${objects(object)}/search", search_body(q)))?, q.properties)?
+}
+
+/// Links two records. The link gets every label in `labels`.
+pub fn link(from: str, from_id: str, to: str, to_id: str, labels: Vec<LabelRef>) needs { hubspot.Api } fails { hubspot.Error } {
+    let _ = hubspot.Api.send(hubspot.Request.write(.Put, link_path(from, from_id, to, to_id), .Some(json(label_values(labels)))))?
+}
+
+/// Removes the link between two records, with all its labels.
+pub fn unlink(from: str, from_id: str, to: str, to_id: str) needs { hubspot.Api } fails { hubspot.Error } {
+    let _ = hubspot.Api.send(hubspot.Request.write(.Delete, link_path(from, from_id, to, to_id), .None))?
+}
+
+/// Removes only `labels` from the link between two records.
+pub fn unlink_labels(from: str, from_id: str, to: str, to_id: str, labels: Vec<LabelRef>) needs { hubspot.Api } fails { hubspot.Error } {
+    let o = std.json.object()
+    o.push("from", id_object(from_id))
+    o.push("to", id_object(to_id))
+    o.push("types", label_values(labels))
+    let path = "/crm/associations/${hubspot.API_VERSION}/${escape(from)}/${escape(to)}/batch/labels/archive"
+    let _ = hubspot.Api.send(hubspot.Request { method: .Post, path, body: .Some(inputs([o.finish()])), repeatable: true })?
+}
+
+priv fn link_path(from: str, from_id: str, to: str, to_id: str) -> str {
+    "${objects(from)}/${escape(from_id)}/associations/${escape(to)}/${escape(to_id)}"
+}
+
+@derive(std.Json)
+priv struct WireLabel {
+    category: str,
+    @std.Json(rename: "typeId") type_id: u64,
+    label: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct WireLink {
+    // HubSpot has sent this ID as a number and as text.
+    @std.Json(rename: "toObjectId") to: std.json.Value,
+    @std.Json(rename: "associationTypes") labels: Vec<WireLabel>,
+}
+
+@derive(std.Json)
+priv struct LinkListing {
+    results: Vec<WireLink>,
+    paging: Option<Paging> = .None,
+}
+
+/// Reads one page of the `to` records that are linked to a record.
+pub fn links(from: str, from_id: str, to: str, limit: u64 = 500, after: Option<str> = .None) -> LinkPage needs { hubspot.Api } fails { hubspot.Error } {
+    let path = "${objects(from)}/${escape(from_id)}/associations/${escape(to)}?limit=$limit"
+    if after is .Some(a) { path.push("&after=${escape(a)}") }
+    let listing = hubspot.decode<LinkListing>(hubspot.Api.send(hubspot.Request.get(path))?)?
+    let found: Vec<Link> = []
+    for l in listing.results {
+        let labels: Vec<LinkLabel> = []
+        for x in l.labels { labels.push(LinkLabel { category: x.category.clone(), type_id: x.type_id, label: x.label.clone() }) }
+        found.push(Link { to: l.to.as_str() ?? l.to.encode(), labels })
+    }
+    LinkPage { links: found, next: next_of(listing.paging) }
+}

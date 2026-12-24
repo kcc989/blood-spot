@@ -1,0 +1,164 @@
+/// The `hubspot` command.
+namespace hubspot.cli
+
+/// Pulls a HubSpot portal definition and generates Blood types from it.
+@derive(cli.Command)
+@cli.Command(name: "hubspot", version: "0.1.0", after_help: "Set HUBSPOT_ACCESS_TOKEN to a service key or a private app token for `pull` and `check`.")
+pub enum Command {
+    @cli.Command(help: "Read the portal from HubSpot and write the definition file")
+    Pull {
+        @cli.Command(help: "The definition file to write", default: "portal.json", value_name: "FILE")
+        definition: str,
+        @cli.Command(help: "Read only these objects, such as contacts,deals (default: every object)", value_name: "LIST")
+        objects: Option<str>,
+    },
+    @cli.Command(help: "Write the Blood types for a definition file. Does not use the network")
+    Generate {
+        @cli.Command(help: "The definition file to read", default: "portal.json", value_name: "FILE")
+        definition: str,
+        @cli.Command(help: "The package folder to write. Its name is the package's name", default: "portal", value_name: "DIR")
+        out: str,
+    },
+    @cli.Command(help: "Fail if HubSpot, the definition file and the generated types do not agree")
+    Check {
+        @cli.Command(help: "The definition file to compare", default: "portal.json", value_name: "FILE")
+        definition: str,
+        @cli.Command(help: "The generated package folder to compare", default: "portal", value_name: "DIR")
+        out: str,
+        @cli.Command(help: "Compare only the files. Does not use the network")
+        offline: bool,
+    },
+}
+
+/// A failure that stops the command. `text` is for the person.
+struct Stop {
+    text: str,
+}
+
+/// The exit code when the files are out of date. Another failure exits with 2.
+const OUT_OF_DATE: u8 = 1
+
+fn say(text: str) needs { std.sys.Stdio } fails { Stop } {
+    try { std.sys.Stdio.write_out("$text\n")? } catch { e => fail Stop { text: "can't write the output: ${e.kind.message()}" } }
+}
+
+fn split_list(list: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if list is .Some(text) {
+        for part in text.split(",") {
+            let one = part.trim()
+            if one.len() > 0 { out.push(one.clone()) }
+        }
+    }
+    out
+}
+
+fn pull_or_stop(only: Vec<str>) -> hubspot.gen.Definition needs { hubspot.Api, std.sys.Stdio } fails { Stop } {
+    let def = try { pull(only)? } catch { e => fail Stop { text: e.describe() } }
+    for s in def.skipped { std.sys.Stdio.eprintln("skipped ${s.what}: ${s.reason}") }
+    if def.objects.len() == 0 {
+        fail Stop { text: "HubSpot gave no objects; check the token's scopes and the --objects list" }
+    }
+    def
+}
+
+fn run_pull(definition: str, only: Vec<str>) -> u8 needs { hubspot.Api, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let def = pull_or_stop(only)?
+    write_file(definition, def.to_text())?
+    let count: u64 = 0
+    for o in def.objects { count += o.properties.len() }
+    say("wrote $definition: ${def.objects.len()} objects, $count properties, ${def.labels.len()} association labels")?
+    0
+}
+
+fn run_generate(definition: str, out: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let name = package_name(out)?
+    let def = read_definition(definition)?
+    let files = hubspot.gen.generate(def, name)
+    let removed = write_package(out, name, files)?
+    for path in removed { say("removed $path")? }
+    say("wrote ${files.len()} object files to $out")?
+    0
+}
+
+fn run_check(definition: str, out: str, move live: Option<hubspot.gen.Definition>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let def = read_definition(definition)?
+    let good = true
+    if live is .Some(now) {
+        let changes = hubspot.gen.diff(def, now)
+        for line in changes { say(line)? }
+        if changes.len() > 0 {
+            good = false
+            say("$definition is out of date; run `hubspot pull` and `hubspot generate`")?
+        }
+    }
+    let stale = stale_files(out, hubspot.gen.generate(def, package_name(out)?))?
+    for path in stale { say("$path does not match $definition")? }
+    if stale.len() > 0 {
+        good = false
+        say("the types are out of date; run `hubspot generate`")?
+    }
+    if good { say("up to date")? }
+    if good { 0 } else { OUT_OF_DATE }
+}
+
+/// Runs a command that uses only files, or `.None` if `command` needs HubSpot.
+fn run_offline(command: Command) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    match command {
+        .Generate { definition, out } => .Some(run_generate(definition, out)?),
+        .Check { definition, out, offline: true } => .Some(run_check(definition, out, .None)?),
+        _ => .None,
+    }
+}
+
+fn run_online(command: Command) -> u8 needs { hubspot.Api, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    match command {
+        .Pull { definition, objects } => run_pull(definition, split_list(objects))?,
+        .Check { definition, out, .. } => {
+            let only = read_definition(definition)?.only
+            run_check(definition, out, .Some(pull_or_stop(only)?))?
+        }
+        .Generate { .. } => 0,
+    }
+}
+
+/// Whether `url` is plain HTTP to this machine, such as a test server. The token goes to any other
+/// address only over HTTPS.
+fn is_local(url: str) -> bool {
+    for host in ["http://localhost", "http://127.0.0.1"] {
+        if url == host { return true }
+        if !url.starts_with("$host:") { continue }
+        let port = url[host.len() + 1..url.len()].clone()
+        return (try { std.num.parse_u16(port)? > 0 } catch { std.Malformed { .. } => false, std.Overflow { .. } => false })
+    }
+    false
+}
+
+fn to_config() -> hubspot.Config needs { std.sys.Env } fails { Stop } {
+    let token = std.sys.Env.var("HUBSPOT_ACCESS_TOKEN") ?? ""
+    if token.len() == 0 { fail Stop { text: "set HUBSPOT_ACCESS_TOKEN to a service key or a private app token" } }
+    let config = hubspot.Config { token }
+    if std.sys.Env.var("HUBSPOT_BASE_URL") is .Some(url) {
+        if !url.starts_with("https://") && !is_local(url) { fail Stop { text: "HUBSPOT_BASE_URL must start with https://" } }
+        config.base_url = url
+    }
+    config
+}
+
+fn stopped(s: Stop) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("hubspot: ${s.text}")
+    2
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+        let command = try { cli.parse_self<Command>()? } catch { usage => return cli.report(usage) }
+        try {
+            if run_offline(command)? is .Some(code) { return code }
+            let config = to_config()?
+            let local = is_local(config.base_url)
+            let network = http.ClientReactorConfig.default().with_allow_http(local).with_allow_private_ips(local)
+            provide { http.Client.Reactor(network), hubspot.Api.Live(config) } { run_online(command)? }
+        } catch { s => stopped(s) }
+    }
+}

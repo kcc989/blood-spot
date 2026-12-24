@@ -1,0 +1,99 @@
+/// Typed searches.
+namespace hubspot
+
+/// A condition on an `O`.
+pub struct Filter<O> {
+    pub raw: hubspot.raw.Filter,
+}
+
+priv fn compare<O, T: Value, M>(p: Prop<O, T, M>, operator: str, value: T) -> Filter<O> {
+    Filter<O> { raw: hubspot.raw.Filter { property: p.name.clone(), operator: operator.clone(), value: .Some(T.to_search(value)) } }
+}
+
+pub fn Prop.eq<O, T: Value, M>(p: Prop<O, T, M>, value: T) -> Filter<O> { compare(p, "EQ", value) }
+pub fn Prop.ne<O, T: Value, M>(p: Prop<O, T, M>, value: T) -> Filter<O> { compare(p, "NEQ", value) }
+pub fn Prop.lt<O, T: Value, M>(p: Prop<O, T, M>, value: T) -> Filter<O> { compare(p, "LT", value) }
+pub fn Prop.le<O, T: Value, M>(p: Prop<O, T, M>, value: T) -> Filter<O> { compare(p, "LTE", value) }
+pub fn Prop.gt<O, T: Value, M>(p: Prop<O, T, M>, value: T) -> Filter<O> { compare(p, "GT", value) }
+pub fn Prop.ge<O, T: Value, M>(p: Prop<O, T, M>, value: T) -> Filter<O> { compare(p, "GTE", value) }
+
+/// From `low` to `high`, both included.
+pub fn Prop.between<O, T: Value, M>(p: Prop<O, T, M>, low: T, high: T) -> Filter<O> {
+    Filter<O> { raw: hubspot.raw.Filter { property: p.name.clone(), operator: "BETWEEN", value: .Some(T.to_search(low)), high: .Some(T.to_search(high)) } }
+}
+
+priv fn choices<O, T: Value, M>(p: Prop<O, T, M>, operator: str, values: Vec<T>) -> Filter<O> {
+    let texts: Vec<str> = []
+    for v in values { texts.push(T.to_search(v)) }
+    Filter<O> { raw: hubspot.raw.Filter { property: p.name.clone(), operator: operator.clone(), values: texts } }
+}
+
+/// One of `values`. For a text property, HubSpot wants them in lower case.
+pub fn Prop.one_of<O, T: Value, M>(p: Prop<O, T, M>, values: Vec<T>) -> Filter<O> { choices(p, "IN", values) }
+
+/// None of `values`. For a text property, HubSpot wants them in lower case.
+pub fn Prop.none_of<O, T: Value, M>(p: Prop<O, T, M>, values: Vec<T>) -> Filter<O> { choices(p, "NOT_IN", values) }
+
+/// Text that contains the word `token`. `*` stands for any characters.
+pub fn Prop.contains<O, M>(p: Prop<O, str, M>, token: str) -> Filter<O> { compare(p, "CONTAINS_TOKEN", token) }
+
+/// Has a value.
+pub fn Prop.is_known<O, T, M>(p: Prop<O, T, M>) -> Filter<O> {
+    Filter<O> { raw: hubspot.raw.Filter { property: p.name.clone(), operator: "HAS_PROPERTY" } }
+}
+
+/// Has no value.
+pub fn Prop.is_unknown<O, T, M>(p: Prop<O, T, M>) -> Filter<O> {
+    Filter<O> { raw: hubspot.raw.Filter { property: p.name.clone(), operator: "NOT_HAS_PROPERTY" } }
+}
+
+/// A search for `O` records. It finds every record until you add filters.
+pub struct Query<O> {
+    pub raw: hubspot.raw.Search,
+}
+
+pub fn Query.new<O>(select: Select<O>) -> Query<O> {
+    Query<O> { raw: hubspot.raw.Search { properties: select.names.clone() } }
+}
+
+/// Adds a condition that must hold together with the ones since the last [[Query.or]].
+pub fn Query.filter<O>(move q: Query<O>, f: Filter<O>) -> Query<O> {
+    if q.raw.groups.len() == 0 { q.raw.groups.push([]) }
+    let last = q.raw.groups.len() - 1
+    q.raw.groups[last].push(f.raw.clone())
+    q
+}
+
+/// Starts another set of conditions. A record matches when it passes any one set.
+pub fn Query.or<O>(move q: Query<O>) -> Query<O> {
+    q.raw.groups.push([])
+    q
+}
+
+/// Looks for `text` in the object's searchable properties.
+pub fn Query.text<O>(move q: Query<O>, text: str) -> Query<O> {
+    q.raw.text = text.clone()
+    q
+}
+
+pub fn Query.sort<O, T, M>(move q: Query<O>, p: Prop<O, T, M>, descending: bool = false) -> Query<O> {
+    q.raw.sort = .Some(hubspot.raw.Sort { property: p.name.clone(), descending })
+    q
+}
+
+/// The page size.
+pub fn Query.limit<O>(move q: Query<O>, limit: u64) -> Query<O> {
+    q.raw.limit = limit
+    q
+}
+
+/// Starts where the page before this one ended.
+pub fn Query.after<O>(move q: Query<O>, after: str) -> Query<O> {
+    q.raw.after = .Some(after.clone())
+    q
+}
+
+/// Runs one page of `q`.
+pub fn Query.run<O: Object>(q: Query<O>) -> Page<O> needs { Api } fails { Error } {
+    wrap_page<O>(hubspot.raw.search(O.object_type(), q.raw)?)
+}

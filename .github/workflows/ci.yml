@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL -o /tmp/install.sh https://github.com/anomalyco/blood/raw/v0.0.19/tools/install/install.sh
+          sh /tmp/install.sh --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood test
+      - run: blood build cli -o bin/hubspot
+      - name: Check that the example types match example/portal.json
+        run: bin/hubspot check --offline --definition example/portal.json --out example/portal

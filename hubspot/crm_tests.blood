@@ -1,0 +1,213 @@
+namespace hubspot.tests
+
+pub struct Contact {}
+impl hubspot.Object for Contact {
+    fn object_type() -> str { "contacts" }
+    fn property_names() -> Vec<str> { ["email", "score", "vip"] }
+}
+fn email() -> hubspot.Prop<Contact, str, hubspot.Writable> { hubspot.Prop<Contact, str, hubspot.Writable> { name: "email" } }
+fn score() -> hubspot.Prop<Contact, f64, hubspot.ReadOnly> { hubspot.Prop<Contact, f64, hubspot.ReadOnly> { name: "score" } }
+fn vip() -> hubspot.Prop<Contact, bool, hubspot.Writable> { hubspot.Prop<Contact, bool, hubspot.Writable> { name: "vip" } }
+fn colors() -> hubspot.Prop<Contact, Vec<str>, hubspot.Writable> { hubspot.Prop<Contact, Vec<str>, hubspot.Writable> { name: "colors" } }
+fn born() -> hubspot.Prop<Contact, std.time.Date, hubspot.Writable> { hubspot.Prop<Contact, std.time.Date, hubspot.Writable> { name: "born" } }
+fn seen() -> hubspot.Prop<Contact, std.time.Timestamp, hubspot.ReadOnly> { hubspot.Prop<Contact, std.time.Timestamp, hubspot.ReadOnly> { name: "seen" } }
+
+pub struct Company {}
+impl hubspot.Object for Company {
+    fn object_type() -> str { "companies" }
+    fn property_names() -> Vec<str> { [] }
+}
+fn employer() -> hubspot.Label<Contact, Company> { hubspot.Label<Contact, Company> { category: "HUBSPOT_DEFINED", type_id: 1 } }
+
+fn contact(id: str) -> hubspot.Id<Contact> { hubspot.Id<Contact> { text: id.clone() } }
+fn company(id: str) -> hubspot.Id<Company> { hubspot.Id<Company> { text: id.clone() } }
+
+/// Answers each request with the next of `replies` and keeps what was sent.
+pub shareable service Sent { fn all() -> Vec<hubspot.Request>; }
+
+struct Tape { replies: Vec<str>, sent: Vec<hubspot.Request> }
+
+fn Tape.answer(mut t: Tape, req: hubspot.Request) -> str {
+    t.sent.push(req.clone())
+    if t.sent.len() > t.replies.len() { return "{}" }
+    t.replies[t.sent.len() - 1].clone()
+}
+
+fn new_tape(replies: Vec<str>) -> std.sync.Mutex<Tape> { std.sync.Mutex.new<Tape>(Tape { replies: replies.clone(), sent: [] }) }
+
+fn play(tape: std.sync.Mutex<Tape>, req: hubspot.Request) -> str { tape.with({ mut t => t.answer(req) }) }
+
+layer Script(replies: Vec<str>): hubspot.Api, Sent {
+    let tape: std.sync.Mutex<Tape> = new_tape(replies)
+
+    fn send(req: hubspot.Request) -> str fails { hubspot.Error } {
+        play(tape, req)
+    }
+
+    fn all() -> Vec<hubspot.Request> { tape.with(|mut t: Tape| -> Vec<hubspot.Request> { t.sent.clone() }) }
+}
+
+test "a read tells empty, filled and not requested apart" {
+    provide { Script([r#"{"id":"7","properties":{"email":"ada@example.com","vip":null,"born":"1815-12-10","seen":"2026-01-02T03:04:05Z","colors":"red;blue"},"archived":false}"#]) } {
+        let c = hubspot.get(contact("7"), hubspot.Select.none<Contact>().with(email()).with(vip()).with(score()))?
+        assert Sent.all()[0].path == "/crm/objects/2026-09/contacts/7?properties=email%2Cvip%2Cscore"
+        assert c.id() == contact("7")
+        assert c.get(email())? == .Some("ada@example.com")
+        assert c.get(vip())? == .None
+        assert c.get(score())? == .None // requested, but HubSpot left it out
+        assert c.get(colors())? == .Some(["red", "blue"])
+        assert std.time.format_date(c.get(born())? ?? std.time.parse_date("2000-01-01")?) == "1815-12-10"
+        assert (c.get(seen())? ?? std.time.Timestamp { ns: 0 }).ns == std.time.parse_rfc3339("2026-01-02T03:04:05Z")?.ns
+        let other = hubspot.Prop<Contact, str, hubspot.Writable> { name: "phone" }
+        assert (try c.get(other)) == .Err(hubspot.Error.NotRequested { property: "phone" })
+    }
+}
+
+test "a value of the wrong type is an error that does not show the value" {
+    provide { Script([r#"{"id":"7","properties":{"score":"private"}}"#]) } {
+        let c = hubspot.get(contact("7"), hubspot.Select.none<Contact>().with(score()))?
+        let got = try c.get(score())
+        assert got == .Err(hubspot.Error.BadValue { property: "score" })
+        assert c.get_text(score())? == .Some("private")
+    }
+}
+
+test "a long selection goes in a request body" {
+    let select = hubspot.Select.none<Contact>()
+    for i in 0..500 { select.names.push("a_long_property_name_$i") }
+    provide { Script([r#"{"results":[{"id":"7","properties":{}}]}"#]) } {
+        let _ = hubspot.get(contact("7"), select)?
+        assert Sent.all()[0].path == "/crm/objects/2026-09/contacts/batch/read"
+    }
+    provide { Script([r#"{"results":[],"errors":[{"category":"OBJECT_NOT_FOUND","message":"gone"}]}"#]) } {
+        let got = try { let _ = hubspot.get(contact("7"), select)?; "found" } catch { e => e.describe() }
+        assert got == "HubSpot answered 404 (OBJECT_NOT_FOUND): gone"
+    }
+}
+
+test "a list follows its pages" {
+    provide { Script([
+        r#"{"results":[{"id":"1","properties":{}}],"paging":{"next":{"after":"a=1","link":"x"}}}"#,
+        r#"{"results":[{"id":"2","properties":{}}]}"#,
+    ]) } {
+        let first = hubspot.list(hubspot.Select.all<Contact>(), 1)?
+        assert first.next == .Some("a=1")
+        let second = hubspot.list(hubspot.Select.all<Contact>(), 1, first.next)?
+        assert second.next == .None
+        assert second.records[0].id().text == "2"
+        assert Sent.all()[1].path == "/crm/objects/2026-09/contacts?limit=1&properties=email%2Cscore%2Cvip&after=a%3D1"
+    }
+}
+
+test "a create sends text values and links" {
+    provide { Script([r#"{"id":"9","properties":{"email":"a@b.c"}}"#]) } {
+        let d = hubspot.Draft.new<Contact>()
+        d.set(email(), "a@b.c")
+        d.set(vip(), true)
+        d.link(company("3"), employer())
+        let made = hubspot.create(d)?
+        assert made.id().text == "9"
+        let sent = Sent.all()
+        assert !sent[0].repeatable
+        assert sent[0].body == .Some(r#"{"properties":{"email":"a@b.c","vip":"true"},"associations":[{"to":{"id":"3"},"types":[{"associationCategory":"HUBSPOT_DEFINED","associationTypeId":1}]}]}"#)
+    }
+}
+
+test "an update can clear a property" {
+    provide { Script([r#"{"id":"9","properties":{}}"#]) } {
+        let v = hubspot.Values.new<Contact>()
+        v.clear(email())
+        v.set(colors(), ["red", "blue"])
+        let _ = hubspot.update(contact("9"), v)?
+        let sent = Sent.all()
+        assert sent[0].method is .Patch
+        assert sent[0].body == .Some(r#"{"properties":{"email":"","colors":"red;blue"}}"#)
+    }
+}
+
+test "an upsert names its key" {
+    provide { Script([r#"{"results":[{"id":"9","properties":{},"new":true}]}"#]) } {
+        let v = hubspot.Values.new<Contact>()
+        v.set(vip(), false)
+        let done = hubspot.upsert_many(email(), [("a@b.c", v)])?
+        assert done.records.len() == 1
+        assert Sent.all()[0].body == .Some(r#"{"inputs":[{"id":"a@b.c","idProperty":"email","properties":{"vip":"false"}}]}"#)
+    }
+}
+
+test "a batch read splits into requests of 100" {
+    let ids: Vec<hubspot.Id<Contact>> = []
+    for i in 0..250 { ids.push(contact("$i")) }
+    provide { Script([r#"{"results":[]}"#, r#"{"results":[]}"#, r#"{"results":[],"errors":[{"message":"x"}]}"#]) } {
+        let got = hubspot.get_many(ids, hubspot.Select.none<Contact>())?
+        assert Sent.all().len() == 3
+        assert got.errors.len() == 1
+    }
+}
+
+test "a batch write over 100 is refused before sending" {
+    let ids: Vec<hubspot.Id<Contact>> = []
+    for i in 0..101 { ids.push(contact("$i")) }
+    provide { Script([]) } {
+        assert (try hubspot.archive_many(ids)) is .Err(.Usage { .. })
+        assert Sent.all().len() == 0
+    }
+}
+
+test "a search sends groups, dates and a sort" {
+    provide { Script([r#"{"total":41,"results":[{"id":"1","properties":{}}],"paging":{"next":{"after":"10"}}}"#]) } {
+        let page = hubspot.Query.new(hubspot.Select.none<Contact>().with(email()))
+            .filter(score().ge(2.5))
+            .filter(born().lt(std.time.parse_date("1970-01-02")?))
+            .or()
+            .filter(email().one_of(["a", "b"]))
+            .filter(vip().is_unknown())
+            .sort(score(), true)
+            .limit(10)
+            .run()?
+        assert page.total == .Some(41)
+        assert page.next == .Some("10")
+        assert Sent.all()[0].body == .Some(r#"{"filterGroups":[{"filters":[{"propertyName":"score","operator":"GTE","value":"2.5"},{"propertyName":"born","operator":"LT","value":"86400000"}]},{"filters":[{"propertyName":"email","operator":"IN","values":["a","b"]},{"propertyName":"vip","operator":"NOT_HAS_PROPERTY"}]}],"properties":["email"],"sorts":[{"propertyName":"score","direction":"DESCENDING"}],"limit":10,"after":"0"}"#)
+    }
+}
+
+test "links are read across pages, with number and text IDs" {
+    provide { Script([
+        r#"{"results":[{"toObjectId":3,"associationTypes":[{"category":"HUBSPOT_DEFINED","typeId":1,"label":"Primary"}]}],"paging":{"next":{"after":"x"}}}"#,
+        r#"{"results":[{"toObjectId":"4","associationTypes":[{"category":"USER_DEFINED","typeId":1,"label":null}]}]}"#,
+    ]) } {
+        let found = hubspot.links<Contact, Company>(contact("7"))?
+        assert found.len() == 2
+        assert found[0].to == company("3")
+        assert found[0].has(employer())
+        assert found[1].to == company("4")
+        assert !found[1].has(employer())
+    }
+}
+
+test "a link names both ends" {
+    provide { Script([]) } {
+        hubspot.link(contact("7"), company("3"), employer())?
+        hubspot.unlink_label(contact("7"), company("3"), employer())?
+        hubspot.unlink(contact("7"), company("3"))?
+        let sent = Sent.all()
+        assert sent[0].path == "/crm/objects/2026-09/contacts/7/associations/companies/3"
+        assert sent[0].body == .Some(r#"[{"associationCategory":"HUBSPOT_DEFINED","associationTypeId":1}]"#)
+        assert sent[1].path == "/crm/associations/2026-09/contacts/companies/batch/labels/archive"
+        assert sent[2].method is .Delete
+    }
+}
+
+test "an ID can't change the path" {
+    provide { Script([r#"{"id":"1","properties":{}}"#]) } {
+        let _ = hubspot.raw.get("contacts", "../deals/1?x=", [])?
+        assert Sent.all()[0].path == "/crm/objects/2026-09/contacts/..%2Fdeals%2F1%3Fx%3D?properties="
+    }
+}
+
+test "numbers keep a plain form" {
+    assert hubspot.Value.to_text(1250000.0f64) == "1250000"
+    assert hubspot.Value.to_text(0.1f64) == "0.1"
+    assert hubspot.Value.to_text(-3.0f64) == "-3"
+    assert hubspot.Value.from_text<f64>(hubspot.Value.to_text(1.0e25f64))? == 1.0e25f64
+}

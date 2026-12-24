@@ -1,0 +1,80 @@
+/// Why a HubSpot call failed.
+namespace hubspot
+
+/// HubSpot's answer to a request that it refused.
+@derive(Eq, Show)
+pub struct ApiError {
+    pub status: u16,
+    /// HubSpot's machine-readable reason, such as `OBJECT_NOT_FOUND`. Empty if there was none.
+    pub category: str = "",
+    pub message: str = "",
+    /// Give this ID to HubSpot support.
+    pub correlation_id: str = "",
+    /// The rate limit that a 429 hit, such as `DAILY`. Empty for other statuses.
+    pub policy: str = "",
+}
+
+/// Every failure this package reports. No variant holds the access token or a property value.
+@derive(Eq, Show)
+pub enum Error {
+    /// The request did not get a complete HTTP response.
+    Transport { detail: str },
+    /// HubSpot answered with an error status.
+    Api { error: ApiError },
+    /// The response is not the JSON that this package expects.
+    Decode { detail: str },
+    /// The code read a property that the request did not ask for.
+    NotRequested { property: str },
+    /// HubSpot sent a value that does not fit the property's type.
+    BadValue { property: str },
+    /// The call is wrong and was not sent.
+    Usage { detail: str },
+}
+
+/// One line that explains `e`.
+pub fn Error.describe(e: Error) -> str {
+    match e {
+        .Transport { detail } => "no response from HubSpot: $detail",
+        .Api { error } => {
+            let out = "HubSpot answered ${error.status}"
+            if error.category.len() > 0 { out.push(" (${error.category})") }
+            if error.message.len() > 0 { out.push(": ${error.message}") }
+            if error.correlation_id.len() > 0 { out.push(" [correlation ID ${error.correlation_id}]") }
+            out
+        }
+        .Decode { detail } => "unexpected response from HubSpot: $detail",
+        .NotRequested { property } => "property `$property` was not requested; add it to the selection",
+        .BadValue { property } => "the value of property `$property` does not fit its type; the portal definition may be out of date",
+        .Usage { detail } => detail.clone(),
+    }
+}
+
+/// The HTTP status, if HubSpot answered.
+pub fn Error.status(e: Error) -> Option<u16> {
+    match e {
+        .Api { error } => .Some(error.status),
+        _ => .None,
+    }
+}
+
+priv fn text_member(v: std.json.Value, key: str) -> str {
+    let .Some(found) = v.get_view(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+/// Reads an error response. A body that is not HubSpot's JSON leaves only the status.
+pub fn ApiError.from_body(status: u16, body: str) -> ApiError {
+    let parsed = try { std.json.Value.parse(body)? } catch { std.json.Bad { .. } => return ApiError { status } }
+    ApiError {
+        status,
+        category: text_member(parsed, "category"),
+        message: text_member(parsed, "message"),
+        correlation_id: text_member(parsed, "correlationId"),
+        policy: text_member(parsed, "policyName"),
+    }
+}
+
+/// Reads a response body as a `T`.
+pub fn decode<T: std.Json>(body: str) -> T fails { Error } {
+    try { std.json.decode<T>(body)? } catch { bad => fail Error.Decode { detail: bad.format() } }
+}
