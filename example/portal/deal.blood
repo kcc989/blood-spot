@@ -75,7 +75,6 @@ pub fn Deal.to_contact() -> hubspot.Label<Deal, Contact> {
 }
 
 /// A choice for `Deal.dealstage`.
-@derive(Eq, Show)
 pub enum DealDealstage {
     /// Sales: Appointment scheduled
     SalesAppointmentScheduled,
@@ -115,8 +114,16 @@ impl hubspot.Value for DealDealstage {
     fn to_search(v: DealDealstage) -> str { hubspot.Value.to_text(v) }
 }
 
+impl Eq for DealDealstage {
+    fn eq(a: DealDealstage, b: DealDealstage) -> bool { hubspot.Value.to_text(a) == hubspot.Value.to_text(b) }
+}
+
+/// Shows the value that HubSpot stores.
+impl Show for DealDealstage {
+    fn show(v: DealDealstage, mut s: str) { s.push(hubspot.Value.to_text(v)) }
+}
+
 /// A choice for `Deal.pipeline`.
-@derive(Eq, Show)
 pub enum DealPipeline {
     /// Sales
     Sales,
@@ -142,4 +149,13 @@ impl hubspot.Value for DealPipeline {
         }
     }
     fn to_search(v: DealPipeline) -> str { hubspot.Value.to_text(v) }
+}
+
+impl Eq for DealPipeline {
+    fn eq(a: DealPipeline, b: DealPipeline) -> bool { hubspot.Value.to_text(a) == hubspot.Value.to_text(b) }
+}
+
+/// Shows the value that HubSpot stores.
+impl Show for DealPipeline {
+    fn show(v: DealPipeline, mut s: str) { s.push(hubspot.Value.to_text(v)) }
 }

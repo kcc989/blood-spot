@@ -80,7 +80,6 @@ pub fn Company.to_deal() -> hubspot.Label<Company, Deal> {
 }
 
 /// A choice for `Company.industry`.
-@derive(Eq, Show)
 pub enum CompanyIndustry {
     /// Accounting
     Accounting,
@@ -106,4 +105,13 @@ impl hubspot.Value for CompanyIndustry {
         }
     }
     fn to_search(v: CompanyIndustry) -> str { hubspot.Value.to_text(v) }
+}
+
+impl Eq for CompanyIndustry {
+    fn eq(a: CompanyIndustry, b: CompanyIndustry) -> bool { hubspot.Value.to_text(a) == hubspot.Value.to_text(b) }
+}
+
+/// Shows the value that HubSpot stores.
+impl Show for CompanyIndustry {
+    fn show(v: CompanyIndustry, mut s: str) { s.push(hubspot.Value.to_text(v)) }
 }

@@ -33,3 +33,10 @@ test "every generated value reads back" {
     assert hubspot.Value.to_text(both) == "Dogs;Café"
     assert portal.Contact.type_().name == "type"
 }
+
+test "choices compare and show by the value that HubSpot stores" {
+    let known: portal.ContactLifecyclestage = hubspot.Value.from_text("made_later")?
+    assert known == .Unlisted("made_later")
+    assert known != .Unlisted("other")
+    assert "$known" == "made_later"
+}

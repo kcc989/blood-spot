@@ -95,12 +95,16 @@ priv fn write_enum(mut out: str, name: str, about: str, choices: Vec<Choice>) {
         writes.push("            .$v => ${quoted(c.value)},\n")
         variants.push(v)
     }
-    out.push("\n/// $about\n@derive(Eq, Show)\npub enum $name {\n$lines")
+    // Not `@derive(Eq, Show)`: a derive has a compile-time step limit, and a HubSpot property can
+    // have more than a thousand choices.
+    out.push("\n/// $about\npub enum $name {\n$lines")
     out.push("    /// A choice that `portal.json` does not have.\n    Unlisted(str),\n}\n")
     out.push("\nimpl hubspot.Value for $name {\n")
     out.push("    fn from_text(raw: str) -> $name fails { std.Malformed } {\n        match raw {\n$reads            _ => .Unlisted(raw.clone()),\n        }\n    }\n")
     out.push("    fn to_text(v: $name) -> str {\n        match v {\n$writes            .Unlisted(raw) => raw.clone(),\n        }\n    }\n")
     out.push("    fn to_search(v: $name) -> str { hubspot.Value.to_text(v) }\n}\n")
+    out.push("\nimpl Eq for $name {\n    fn eq(a: $name, b: $name) -> bool { hubspot.Value.to_text(a) == hubspot.Value.to_text(b) }\n}\n")
+    out.push("\n/// Shows the value that HubSpot stores.\nimpl Show for $name {\n    fn show(v: $name, mut s: str) { s.push(hubspot.Value.to_text(v)) }\n}\n")
 }
 
 priv fn write_property(mut out: str, owner: str, fn_name: str, ty: str, p: PropertyDef) {

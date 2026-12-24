@@ -137,3 +137,12 @@ test "namespaces" {
     assert !is_namespace("test")
     assert !is_namespace("")
 }
+
+test "a long list of choices needs no derive, which has a compile-time step limit" {
+    let options: Vec<OptionDef> = []
+    for i in 0u64..3000 { options.push(option("v$i", "V $i")) }
+    let text = only(portal([object("contacts", "contact", [prop("p", "enumeration", "select", options)])]))
+    assert text.contains("impl Eq for ContactP {")
+    assert text.contains("impl Show for ContactP {")
+    assert !text.contains("@derive(Eq")
+}

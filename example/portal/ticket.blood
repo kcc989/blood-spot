@@ -55,7 +55,6 @@ pub fn Ticket.to_contact() -> hubspot.Label<Ticket, Contact> {
 }
 
 /// A choice for `Ticket.hs_pipeline`.
-@derive(Eq, Show)
 pub enum TicketHsPipeline {
     /// Support
     Support,
@@ -79,8 +78,16 @@ impl hubspot.Value for TicketHsPipeline {
     fn to_search(v: TicketHsPipeline) -> str { hubspot.Value.to_text(v) }
 }
 
+impl Eq for TicketHsPipeline {
+    fn eq(a: TicketHsPipeline, b: TicketHsPipeline) -> bool { hubspot.Value.to_text(a) == hubspot.Value.to_text(b) }
+}
+
+/// Shows the value that HubSpot stores.
+impl Show for TicketHsPipeline {
+    fn show(v: TicketHsPipeline, mut s: str) { s.push(hubspot.Value.to_text(v)) }
+}
+
 /// A choice for `Ticket.hs_pipeline_stage`.
-@derive(Eq, Show)
 pub enum TicketHsPipelineStage {
     /// Support: New
     SupportNew,
@@ -106,4 +113,13 @@ impl hubspot.Value for TicketHsPipelineStage {
         }
     }
     fn to_search(v: TicketHsPipelineStage) -> str { hubspot.Value.to_text(v) }
+}
+
+impl Eq for TicketHsPipelineStage {
+    fn eq(a: TicketHsPipelineStage, b: TicketHsPipelineStage) -> bool { hubspot.Value.to_text(a) == hubspot.Value.to_text(b) }
+}
+
+/// Shows the value that HubSpot stores.
+impl Show for TicketHsPipelineStage {
+    fn show(v: TicketHsPipelineStage, mut s: str) { s.push(hubspot.Value.to_text(v)) }
 }
